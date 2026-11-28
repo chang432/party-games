@@ -193,6 +193,8 @@ test('rounds setting only changes in the lobby and only to 1–3', () => {
 const call = (sock, event, payload) => new Promise((resolve) => sock.emit(event, payload, resolve));
 const waitFor = (sock, pred, event = 'state', ms = 5000) =>
   new Promise((resolve, reject) => {
+    // The state we want may already have arrived before we started listening.
+    if (event === 'state' && sock.lastState && pred(sock.lastState)) return resolve(sock.lastState);
     const t = setTimeout(() => reject(new Error(`timed out waiting for ${event}`)), ms);
     const on = (s) => { if (pred(s)) { clearTimeout(t); sock.off(event, on); resolve(s); } };
     sock.on(event, on);
@@ -223,8 +225,9 @@ test('over sockets: strokes reach the TV live, a late TV gets the whole canvas, 
   const st = await choosing;
   const drawerBot = bots.find((b) => b.lastState.me.id === st.drawerId);
   const guessBots = bots.filter((b) => b !== drawerBot);
-  await waitFor(drawerBot, (s) => s.choices?.length === 3);
-  assert.ok((await call(drawerBot, 'player:choose', { index: 0 })).ok);
+  // At 1% timer speed the word may get auto-picked before we choose; either way we end up drawing.
+  await waitFor(drawerBot, (s) => s.choices?.length === 3 || s.phase === 'drawing');
+  if (drawerBot.lastState.phase === 'choosing') await call(drawerBot, 'player:choose', { index: 0 });
   await waitFor(drawerBot, (s) => s.phase === 'drawing' && s.word);
   const word = drawerBot.lastState.word;
   // Timers run at 1% speed in tests; give this turn a real-length clock so it can't expire mid-test.

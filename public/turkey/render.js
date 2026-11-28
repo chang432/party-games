@@ -188,6 +188,7 @@
       const fov = W.RULES.fov;
       const D = RW / 2 / Math.tan(fov / 2);
       const mid = RH / 2;
+      const camH = 0.5 + (cam.z || 0); // eye height in tiles (rises when a turkey jumps)
       for (let i = 0; i < RW; i++) {
         const off = Math.atan(((i + 0.5) / RW - 0.5) * 2 * Math.tan(fov / 2));
         const ray = W.castRay(cam.x, cam.y, cam.a + off, 24);
@@ -195,7 +196,7 @@
         zbuf[i] = perp;
         if (!ray.tile) continue;
         const lh = D / perp;
-        const top = mid - lh / 2;
+        const top = mid - (1 - camH) * lh;
         const tex = TEXTURES[ray.tile] || TEXTURES['#'];
         ctx.drawImage(tex, Math.min(15, Math.floor(ray.u * 16)), 0, 1, 16, i, top, 1, lh);
         const shade = (ray.side ? 0.22 : 0) + Math.min(0.65, perp / 16);
@@ -217,7 +218,7 @@
         const img = SPRITES[o.kind];
         const sh = (D / perp) * SPRITE_HEIGHT[o.kind];
         const sw = sh * (img.width / img.height);
-        const floorY = mid + D / perp / 2;
+        const floorY = mid + ((camH - (o.z || 0)) * D) / perp;
         const sx = RW / 2 + Math.tan(diff) * D - sw / 2;
         const bob = o.moving ? Math.abs(Math.sin(performance.now() / 90)) * sh * 0.04 : 0;
         for (let c = Math.max(0, Math.floor(sx)); c < Math.min(RW, Math.ceil(sx + sw)); c++) {

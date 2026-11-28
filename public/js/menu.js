@@ -58,7 +58,7 @@
     {
       slug: 'turkey',
       name: 'Turkey Hunt',
-      tagline: 'A pixelated first-person chase round a farm maze. Pilgrims hunt one very fast turkey, and the turkey has to survive the clock.',
+      tagline: 'A pixelated first-person chase round a farm maze. Pilgrims hunt two very fast turkeys that can jump and boost, and the turkeys have to survive the clock.',
       players: '2–14 players',
       length: '2–5 min',
       color: '#f08a24',

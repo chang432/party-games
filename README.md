@@ -78,18 +78,21 @@ The throw physics is in `server/games/pong/physics.js`: gravity, wind strength, 
 
 ## Turkey Hunt
 
-1. Open **Turkey Hunt** from the menu (or `/turkey/host`). 2–14 players. Set how long the turkey must survive: **60, 90 or 120 seconds** (default 90).
-2. One player becomes the **turkey**: whoever has been the turkey the fewest times, chosen at random among ties, so it rotates over repeat games. Everyone else is a **pilgrim** with a blunderbuss. Each phone reveals your role during a 5-second countdown.
+1. Open **Turkey Hunt** from the menu (or `/turkey/host`). 2–14 players. Set how long the turkeys must survive: **60, 90 or 120 seconds** (default 90).
+2. With 4 or more players, **two players are turkeys**; with 2–3 players there's one. Turkeys are picked from whoever has been a turkey the fewest times, so it rotates over repeat games. Everyone else is a **pilgrim** with a blunderbuss. Each phone reveals your role during a 5-second countdown, and turkeys are told who their flockmate is.
 3. **Phones:** each phone shows a pixelated first-person view of a farm maze full of stone walls, barns, hay bales, field stones and trees.
-   - Hold anywhere on the **left half** of the screen for a movement stick, and drag on the **right half** to look around. Pilgrims get a 🔥 **fire** button.
-   - Keyboard: WASD or the arrow keys to move, Q/E or ←/→ to turn, and Space to fire.
+   - Hold anywhere on the **left half** of the screen for a movement stick, and drag on the **right half** to look around.
+   - Pilgrims get a 🔥 **fire** button. Turkeys get 🦘 **jump** and 💨 **boost** buttons.
+   - Keyboard: WASD or the arrow keys to move, Q/E or ←/→ to turn. Space fires (pilgrims) or jumps (turkeys), and Shift boosts.
    - It's best with the phone sideways. In portrait, the view sits on top and the controls go underneath.
-4. **The turkey** moves almost **twice as fast** as pilgrims, and gets a **3-second head start** while the pilgrims are held in place. It has 3 hearts, and after each hit it's briefly untouchable, so one volley can't finish it off.
-   - It also has **3 speed boosts** per round, used with the 💨 button or Shift on a keyboard. Each one makes it **1.8× faster for 2 seconds**, with speed streaks on its screen. The TV announces "The turkey is boosting!" without giving away where, and shows how many boosts are left.
-5. **Pilgrims** win by landing **3 hits**. Shots are instant and stop at walls. They're forgiving at close range and allow for a little lag. The turkey wins by **surviving the clock**. Points: a surviving turkey gets 3; if the turkey falls, the final shooter gets 2 and every other pilgrim gets 1.
-6. **The TV** shows a top-down map with every pilgrim, shot tracers and hits. Since everyone can see the TV, the **turkey only appears on it while a pilgrim has a clear line of sight to it**. Every 15 seconds the turkey **gobbles**, which shows its position on the TV and the pilgrims' minimaps for a moment.
+4. **Turkeys** move almost **twice as fast** as pilgrims and get a **3-second head start** while the pilgrims are held in place. Each turkey has 3 hearts, and after each hit it's briefly untouchable.
+   - **Jump** (0.7 s in the air, 1.4 s cooldown): blunderbuss shots pass underneath a turkey in the air. Other players see it hop.
+   - **Boost** (3 per turkey per round): 1.8× faster for 2 seconds.
+5. **Pilgrims** must bag **every** turkey with 3 hits each. The blunderbuss takes **3 seconds to reload**, and the fire button fills up as it reloads. Shots are instant, stop at walls, and allow a little for lag. Turkeys win if **any** of them survives the clock.
+   - Points: the shooter who bags a turkey gets 2, and every pilgrim gets 1 if the pilgrims win. If the turkeys win, a surviving turkey gets 3 and a bagged one gets 1.
+6. **Turkeys' locations are never revealed.** The TV shows a top-down map of the **pilgrims only**. Shots show only as a flash at the shooter, never a line towards a target. The sidebar shows each turkey's hearts and boosts, plus a feed ("ROBO hit a turkey!", "A turkey is boosting!"). Pilgrims' minimaps show the other pilgrims, and turkeys' minimaps show their flockmate, but nobody's map shows the other side.
 
-The map and movement rules live in `public/turkey/world.js`, which both the phones and the server load. Phones move themselves smoothly, and the server checks every move against speed limits and walls and decides every shot. Speeds, hit size and the turkey's health are set in `RULES`. The map is the `MAP` grid, where `#` is a stone wall, `W` a barn, `S` a field stone, `H` a hay bale, `T` a tree and `.` open ground.
+The map and movement rules live in `public/turkey/world.js`, which both the phones and the server load. Phones move themselves smoothly, and the server checks every move against speed limits and walls and decides every shot, including whether a turkey was in the air. Speeds, reload time, jump timing, boosts and the turkeys' health are set in `RULES`. The map is the `MAP` grid, where `#` is a stone wall, `W` a barn, `S` a field stone, `H` a hay bale, `T` a tree and `.` open ground.
 
 ## All games
 

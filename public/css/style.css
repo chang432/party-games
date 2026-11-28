@@ -681,3 +681,18 @@ body.tk-playing #app.phone { max-width: none; padding: 0; min-height: 100dvh; }
 .tk-boost:disabled { opacity: 0.35; }
 .tk-boost-count { font-size: 0.8rem; letter-spacing: 0.1em; color: #fff; margin-top: 2px; }
 .tk-tv-boosts { font-size: 0.7em; color: var(--muted); margin-top: 0.2em; }
+
+/* two turkeys, jumping, reload */
+.tk-tv-row.turkey { background: rgba(214, 58, 58, 0.25); }
+.tk-tv-row.down { opacity: 0.55; }
+.tk-tv-turkey-stats { font-size: 0.85em; white-space: nowrap; }
+.tk-feed { display: flex; flex-direction: column; gap: 0.3em; margin-top: 0.5em; font-weight: 800; }
+.tk-feed-row { padding: 0.3em 0.6em; border-radius: 10px; background: rgba(255,255,255,0.06); animation: tk-in 0.3s ease; }
+@keyframes tk-in { from { transform: translateX(12px); opacity: 0; } }
+.tk-fire { --ready: 1; }
+.tk-fire.cooling:not(.tk-boost) { background: conic-gradient(rgba(214, 58, 58, 0.9) calc(var(--ready) * 360deg), rgba(40, 20, 30, 0.85) 0); }
+.tk-jump { background: rgba(240, 160, 48, 0.9); display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; }
+.tk-jump.cooling { background: conic-gradient(rgba(240, 160, 48, 0.9) calc(var(--ready) * 360deg), rgba(40, 30, 20, 0.85) 0); }
+.tk-game .tk-boost { bottom: calc(2.4rem + 96px); width: 70px; height: 70px; font-size: 1.7rem; }
+.tk-dead { background: rgba(27, 15, 59, 0.82); }
+.tk-dead[hidden] { display: none; }

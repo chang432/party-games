@@ -1,5 +1,5 @@
-/* Turkey Hunt — big-screen host view: a top-down map of the farm. The turkey only shows up
-   while a pilgrim can actually see it (or when it gobbles), since everyone can see the TV. */
+/* Turkey Hunt — big-screen host view: a top-down map of the farm showing the pilgrims.
+   Turkeys are never shown (everyone can see the TV), and shots only flash at the shooter. */
 (() => {
   const socket = io();
   const app = $('#app');
@@ -12,10 +12,9 @@
   let baseMap = null;
   let loopOn = false;
   const shown = new Map(); // id → { x, y, a, tx, ty }
-  const tracers = []; // { from, to, hit, at }
-  let gobble = null; // { x, y, at }
+  const flashes = []; // muzzle flashes { from, at }
+  const feed = []; // recent events { text, at }
   let boostAlert = 0; // until when to show "speed boost used"
-  let spotted = false;
   connectionBanner(socket);
 
   const create = () =>
@@ -36,7 +35,6 @@
 
   socket.on('state', (s) => { state = s; render(s); });
   socket.on('snap', (m) => {
-    spotted = m.spotted;
     const seen = new Set();
     for (const [id, x, y, a] of m.p) {
       seen.add(id);
@@ -46,12 +44,18 @@
     }
     for (const id of shown.keys()) if (!seen.has(id)) shown.delete(id);
   });
+  const nameOf = (id) => state?.players.find((p) => p.id === id)?.name ?? '?';
+  function addFeed(text) {
+    feed.unshift({ text, at: Date.now() });
+    feed.length = Math.min(feed.length, 5);
+    renderFeed();
+  }
   socket.on('shot', (s) => {
-    tracers.push({ ...s, at: performance.now() });
-    if (s.damage) flashHearts();
+    flashes.push({ from: s.from, at: performance.now() });
+    if (s.killed) addFeed(`🍗 ${nameOf(s.by)} bagged ${nameOf(s.turkeyId)}!`);
+    else if (s.damage) { addFeed(`🎯 ${nameOf(s.by)} hit a turkey!`); flashHearts(); }
   });
-  socket.on('gobble', (g) => { gobble = { ...g, at: performance.now() }; });
-  socket.on('boost', (b) => { boostAlert = Date.now() + b.ms; });
+  socket.on('boost', (b) => { boostAlert = Date.now() + b.ms; addFeed('💨 A turkey is boosting!'); });
 
   const joinHost = () => `${location.host}/play`;
   function qrFor(code) {
@@ -61,7 +65,12 @@
     }
     return qrImg;
   }
-  const hearts = (s) => '❤️'.repeat(Math.max(0, s.hp)) + '🤍'.repeat(Math.max(0, s.rules.turkeyHp - s.hp));
+  const heartRow = (hp, max) => '❤️'.repeat(Math.max(0, hp)) + '🤍'.repeat(Math.max(0, max - hp));
+  const hearts = (s) => s.turkeys.map((t) => (t.alive ? `🦃${heartRow(t.hp, s.rules.turkeyHp)}` : '🍗')).join('   ');
+  function renderFeed() {
+    const el = $('#tk-feed');
+    if (el) el.replaceChildren(...feed.map((f) => h('div', { class: 'tk-feed-row', text: f.text })));
+  }
   function flashHearts() {
     const el = $('.tk-tv-hearts');
     if (!el) return;
@@ -91,42 +100,22 @@
     const k = 1 - Math.exp(-dt * 14);
     const now = performance.now();
     const byId = new Map(s.players.map((p) => [p.id, p]));
-    // Shot tracers
-    for (let i = tracers.length - 1; i >= 0; i--) {
-      const t = tracers[i];
-      const age = (now - t.at) / 1000;
-      if (age > 0.5) { tracers.splice(i, 1); continue; }
-      g.globalAlpha = 1 - age / 0.5;
-      g.strokeStyle = t.hit ? '#ff3b3b' : '#fff3a0';
-      g.lineWidth = t.hit ? 4 : 2;
-      g.beginPath();
-      g.moveTo(t.from[0] * TILE, t.from[1] * TILE);
-      g.lineTo(t.to[0] * TILE, t.to[1] * TILE);
-      g.stroke();
-      if (t.damage) {
-        g.fillStyle = '#ff3b3b';
-        for (let j = 0; j < 8; j++) {
-          const ang = (j / 8) * Math.PI * 2;
-          g.fillRect(t.to[0] * TILE + Math.cos(ang) * age * 60 - 3, t.to[1] * TILE + Math.sin(ang) * age * 60 - 3, 6, 6);
-        }
-      }
+    // Muzzle flashes at the shooter (never a tracer: it could point at a turkey)
+    for (let i = flashes.length - 1; i >= 0; i--) {
+      const f = flashes[i];
+      const age = (now - f.at) / 1000;
+      if (age > 0.4) { flashes.splice(i, 1); continue; }
+      g.globalAlpha = 1 - age / 0.4;
+      g.fillStyle = '#fff3a0';
+      g.beginPath(); g.arc(f.from[0] * TILE, f.from[1] * TILE, 6 + age * 40, 0, Math.PI * 2); g.fill();
     }
     g.globalAlpha = 1;
-    // Gobble ping: rings where the turkey was
-    if (gobble && now - gobble.at < 2500) {
-      const age = (now - gobble.at) / 2500;
-      g.strokeStyle = `rgba(255, 80, 80, ${1 - age})`;
-      g.lineWidth = 4;
-      for (const r of [age, (age + 0.33) % 1, (age + 0.66) % 1]) {
-        g.beginPath(); g.arc(gobble.x * TILE, gobble.y * TILE, 8 + r * TILE * 3, 0, Math.PI * 2); g.stroke();
-      }
-    }
     // Players
     for (const [id, o] of shown) {
       o.x += (o.tx - o.x) * k;
       o.y += (o.ty - o.y) * k;
       const p = byId.get(id);
-      const turkey = id === s.turkeyId;
+      const turkey = false; // the TV never receives turkeys
       const img = TurkeyRender.SPRITES[turkey ? 'turkey' : 'pilgrim'];
       const hgt = turkey ? TILE * 1.3 : TILE * 1.4;
       const wid = hgt * (img.width / img.height);
@@ -149,10 +138,10 @@
     }
     const status = $('#tk-spotted');
     if (status) {
-      const gobbling = gobble && now - gobble.at < 2500;
       const zooming = Date.now() < boostAlert;
-      status.textContent = spotted ? '👀 Turkey spotted!' : gobbling ? '🔊 GOBBLE GOBBLE!' : zooming ? '💨 The turkey is boosting!' : 'The turkey is hiding…';
-      status.classList.toggle('on', spotted || gobbling || zooming);
+      const alive = s.turkeys.filter((t) => t.alive).length;
+      status.textContent = zooming ? '💨 A turkey is boosting!' : `${alive} turkey${alive === 1 ? '' : 's'} hiding somewhere…`;
+      status.classList.toggle('on', zooming);
     }
     const hs = $('#tk-tv-headstart');
     if (hs) {
@@ -212,53 +201,62 @@
               onclick: () => socket.emit('game:settings', { duration: n })
             }))),
           h('button', { class: 'btn', disabled: count < s.minPlayers, onclick: () => socket.emit('game:start'), text: count < s.minPlayers ? `Need ${s.minPlayers - count} more player${s.minPlayers - count === 1 ? '' : 's'}` : 'Start the hunt!' }),
-          h('div', { class: 'muted', text: `One random player becomes a very fast turkey. Pilgrims need ${s.rules.turkeyHp} hits to win.` })
+          h('div', { class: 'muted', text: `${count >= 4 ? 'Two players become' : 'One player becomes'} very fast turkeys that can jump and boost. Pilgrims need ${s.rules.turkeyHp} hits on each.` })
         )
       )
     );
   }
 
   function stage(s) {
-    const turkey = s.players.find((p) => p.id === s.turkeyId);
-    const pilgrims = s.players.filter((p) => p.id !== s.turkeyId).sort((a, b) => b.hits - a.hits);
+    const tIds = new Set(s.turkeys.map((t) => t.id));
+    const names = s.turkeys.map((t) => s.players.find((p) => p.id === t.id)?.name ?? '???');
+    const pilgrims = s.players.filter((p) => !tIds.has(p.id)).sort((a, b) => b.hits - a.hits);
+    const many = s.turkeys.length > 1;
     const overlay = s.phase === 'countdown' && h('div', { class: 'tk-tv-overlay' },
-      h('div', { class: 'tk-reveal-emoji', text: '🦃' }),
-      h('p', { class: 'headline', text: `${turkey?.name ?? '???'} is the turkey!` }),
-      h('p', { class: 'subline', text: `Pilgrims: land ${s.rules.turkeyHp} hits. Turkey: survive ${s.settings.duration} seconds.` }),
+      h('div', { class: 'tk-reveal-emoji', text: many ? '🦃🦃' : '🦃' }),
+      h('p', { class: 'headline', text: `${names.join(' & ')} ${many ? 'are the turkeys' : 'is the turkey'}!` }),
+      h('p', { class: 'subline', text: `Pilgrims: land ${s.rules.turkeyHp} hits on ${many ? 'each turkey' : 'the turkey'}. Turkeys: survive ${s.settings.duration} seconds.` }),
+      h('p', { class: 'muted', text: 'Turkeys never show up on this screen. You’ll have to find them yourselves!' }),
       h('div', { class: 'tk-reveal-count', 'data-countdown': '' }));
     return h('div', { class: 'tk-tv-stage' },
       h('div', { class: 'tk-tv-map-wrap' }, ensureMap(), overlay,
         h('div', { id: 'tk-tv-headstart', class: 'tk-headstart', hidden: true })),
       h('aside', { class: 'tk-tv-side' },
         h('div', { id: 'tk-spotted', class: 'tk-spotted' }),
-        h('div', { class: 'tk-tv-turkey' }, '🦃 ', h('b', { text: turkey?.name ?? '' }),
-          h('div', { class: 'tk-tv-boosts', text: `💨 Boosts: ${'●'.repeat(s.boostsLeft)}${'○'.repeat(Math.max(0, s.rules.boosts - s.boostsLeft))}` })),
+        h('div', { class: 'step', text: many ? 'Turkeys' : 'Turkey' }),
+        s.turkeys.map((t, i) => h('div', { class: `tk-tv-row turkey${t.alive ? '' : ' down'}` },
+          h('span', { text: `${t.alive ? '🦃' : '🍗'} ${names[i]}` }),
+          h('span', { class: 'tk-tv-turkey-stats', text: t.alive ? `${heartRow(t.hp, s.rules.turkeyHp)}  💨${'●'.repeat(t.boostsLeft)}${'○'.repeat(Math.max(0, s.rules.boosts - t.boostsLeft))}` : t.fled ? 'fled' : 'bagged' }))),
         h('div', { class: 'step', text: 'Pilgrims · hits' }),
         pilgrims.map((p) => h('div', { class: `tk-tv-row${p.connected ? '' : ' off'}` },
-          h('span', { text: `🎩 ${p.name}` }), h('b', { text: '🎯'.repeat(p.hits) || '–' }))))
+          h('span', { text: `🎩 ${p.name}` }), h('b', { text: '🎯'.repeat(p.hits) || '–' }))),
+        h('div', { id: 'tk-feed', class: 'tk-feed' }))
     );
   }
 
   function end(s) {
     const r = s.result || {};
-    const turkey = s.players.find((p) => p.id === s.turkeyId);
-    const killer = s.players.find((p) => p.id === r.killerId);
+    const tIds = new Set(s.turkeys.map((t) => t.id));
+    const nameOfId = (id) => s.players.find((p) => p.id === id)?.name ?? '?';
+    const many = s.turkeys.length > 1;
+    const survivors = s.turkeys.filter((t) => t.alive).map((t) => nameOfId(t.id));
     const sorted = [...s.players].sort((a, b) => b.score - a.score);
     return h('div', { style: { display: 'contents' } },
-      h('div', { class: 'crown', text: r.winner === 'turkey' ? '🦃' : r.winner === 'pilgrims' ? '🍗' : '🪶' }),
-      h('p', { class: 'headline', text: r.winner === 'turkey' ? `${turkey?.name} the turkey escaped!`
-        : r.winner === 'pilgrims' ? `${killer?.name ?? 'The pilgrims'} bagged the turkey!` : 'The turkey flew the coop' }),
-      h('p', { class: 'subline', text: r.winner === 'pilgrims' ? 'Turkey dinner for everyone (except the turkey).' : r.winner === 'turkey' ? 'Gobble gobble. Better luck next year, pilgrims.' : 'The turkey left the game.' }),
+      h('div', { class: 'crown', text: r.winner === 'turkeys' ? '🦃' : r.winner === 'pilgrims' ? '🍗' : '🪶' }),
+      h('p', { class: 'headline', text: r.winner === 'turkeys' ? `${survivors.join(' & ')} escaped!`
+        : r.winner === 'pilgrims' ? (many ? 'Both turkeys bagged!' : 'The turkey is bagged!') : 'The turkeys flew the coop' }),
+      h('p', { class: 'subline', text: (r.kills || []).map((k) => `${nameOfId(k.by)} bagged ${nameOfId(k.turkeyId)}`).join(' · ')
+        || (r.winner === 'turkeys' ? 'Gobble gobble. Better luck next year, pilgrims.' : '') }),
       h('div', { class: 'board stagger' },
         sorted.map((p, i) => {
           const max = Math.max(1, sorted[0]?.score ?? 1);
           return h('div', { class: 'board-row', style: { '--c': p.color } },
-            h('span', { text: `${i + 1}.` }), h('span', { class: 'name', text: `${p.name}${p.id === s.turkeyId ? ' 🦃' : ''}` }),
+            h('span', { text: `${i + 1}.` }), h('span', { class: 'name', text: `${p.name}${tIds.has(p.id) ? ' 🦃' : ''}` }),
             h('div', null, h('div', { class: 'bar', style: { width: `${(p.score / max) * 100}%` } })),
             h('span', { class: 'score', text: fmt(p.score) }));
         })),
       h('div', { class: 'end-actions' },
-        h('button', { class: 'btn', text: 'Play again (new turkey)', onclick: () => socket.emit('game:again') }),
+        h('button', { class: 'btn', text: 'Play again (new turkeys)', onclick: () => socket.emit('game:again') }),
         h('button', { class: 'btn ghost', text: 'New room', onclick: () => { sessionStorage.removeItem(SESSION_KEY); location.reload(); } }),
         h('a', { class: 'btn ghost', href: '/', text: 'All games' }))
     );
@@ -275,11 +273,12 @@
     if (!screens[s.phase] && reloadForUnknownPhase(s.phase)) return;
     const isStage = screens[s.phase] === stage;
     const key = `${s.code}:${isStage ? 'map' : s.phase}`;
-    if (key !== lastKey && s.phase === 'countdown') { shown.clear(); tracers.length = 0; gobble = null; }
+    if (key !== lastKey && s.phase === 'countdown') { shown.clear(); flashes.length = 0; feed.length = 0; }
     const wrap = h('main', { class: `screen${key !== lastKey ? ' enter' : ''}${isStage ? ' tk-tv-screen' : ''}` },
       (screens[s.phase] || (() => h('div')))(s));
     lastKey = key;
     app.replaceChildren(top(s), wrap);
+    renderFeed();
     if (s.phase === 'playing') headStartEnd = Date.now() + s.headStart;
     Timer.set(s.remaining);
     if (isStage && !loopOn) { loopOn = true; lastT = performance.now(); requestAnimationFrame(loop); }

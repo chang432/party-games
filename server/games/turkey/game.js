@@ -1,12 +1,14 @@
 'use strict';
 
-// Turkey Hunt: a pixelated first-person chase. One random player is the (very fast) turkey;
-// everyone else is a pilgrim with a blunderbuss. Pilgrims win by landing 3 hits on the
-// turkey; the turkey wins by surviving until the clock runs out.
+// Turkey Hunt: a pixelated first-person chase. Two players are (very fast) turkeys (one with
+// 2–3 players); everyone else is a pilgrim with a slow-loading blunderbuss. Pilgrims win by
+// bagging every turkey (3 hits each); the turkeys win if any of them survives the clock.
+// Turkeys can boost and jump (shots pass under a jumping turkey). The turkeys' locations are
+// never revealed: the TV only shows pilgrims, and nothing points pilgrims at a turkey.
 //
 // Phones simulate their own movement (with the shared world rules) and report positions;
 // the server checks every move against speed limits and walls, decides every shot, and
-// streams position snapshots to everyone.
+// streams position snapshots.
 //
 // lobby → countdown (roles revealed) → playing (pilgrims held for a head start) → end
 
@@ -21,11 +23,13 @@ const DEFAULT_DURATION = 90;
 const COUNTDOWN_MS = 5000;
 const HEAD_START_MS = 3000;
 const SNAPSHOT_MS = 66; // ~15 updates a second
-const GOBBLE_EVERY_MS = 15000; // the turkey gives itself away now and then
 const INVULNERABLE_MS = 800; // after a hit, so one volley can't do all the damage
 const TURKEY_AWAY_MS = 15000;
 const HISTORY_MS = 400; // turkey positions kept for lag-forgiving hit checks
 const REWIND_MS = 150;
+
+/** Two turkeys once there are enough pilgrims to hunt them; one in small games. */
+const turkeyCount = (players) => (players >= 4 ? 2 : 1);
 
 class Room extends BaseRoom {
   static GAME = 'turkey';
@@ -36,28 +40,22 @@ class Room extends BaseRoom {
     super(code, emit);
     this.settings = { duration: DEFAULT_DURATION };
     this.snapTimer = null;
-    this.gobbleTimer = null;
-    this.awayTimer = null;
+    this.turkeys = new Map();
     this.resetGame();
   }
 
   resetGame() {
     this.stopLoops();
-    this.turkeyId = null;
-    this.hp = RULES.turkeyHp;
-    this.history = [];
-    this.boostsLeft = RULES.boosts;
-    this.boostUntil = 0;
-    this.lastHitAt = 0;
+    this.turkeys = new Map(); // id → { hp, alive, fled, boostsLeft, boostUntil, jumpAt, lastHitAt, history, awayTimer }
+    this.kills = []; // { turkeyId, by }
     this.headStartUntil = 0;
     this.result = null;
   }
 
   stopLoops() {
     clearInterval(this.snapTimer);
-    clearInterval(this.gobbleTimer);
-    clearTimeout(this.awayTimer);
-    this.snapTimer = this.gobbleTimer = this.awayTimer = null;
+    this.snapTimer = null;
+    for (const t of this.turkeys?.values() ?? []) clearTimeout(t.awayTimer);
   }
 
   destroy() {
@@ -65,14 +63,22 @@ class Room extends BaseRoom {
     this.stopLoops();
   }
 
-  get turkey() { return this.players.get(this.turkeyId) || null; }
-  roleOf(p) { return p.id === this.turkeyId ? 'turkey' : 'pilgrim'; }
+  isTurkey(p) { return this.turkeys.has(p.id); }
+  roleOf(p) { return this.isTurkey(p) ? 'turkey' : 'pilgrim'; }
+  turkeyState(p) { return this.turkeys.get(p.id) || null; }
+  get aliveTurkeys() { return [...this.turkeys].filter(([, t]) => t.alive).map(([id]) => this.players.get(id)).filter(Boolean); }
+
   speedOf(p) {
-    if (this.roleOf(p) !== 'turkey') return RULES.pilgrimSpeed;
+    const t = this.turkeyState(p);
+    if (!t) return RULES.pilgrimSpeed;
     // A little grace after a boost ends, for moves still in flight.
-    return RULES.turkeySpeed * (Date.now() < this.boostUntil + 300 ? RULES.boostMultiplier : 1);
+    return RULES.turkeySpeed * (Date.now() < t.boostUntil + 300 ? RULES.boostMultiplier : 1);
   }
-  get boosting() { return Date.now() < this.boostUntil; }
+
+  /** Was this turkey in the air at time `at`? */
+  airborne(t, at = Date.now()) {
+    return at >= t.jumpAt && at - t.jumpAt < RULES.jumpMs;
+  }
 
   join(name, token) {
     const res = super.join(name, token);
@@ -97,11 +103,17 @@ class Room extends BaseRoom {
     if (!this.prepareStart()) return false;
     this.clearTimer();
     this.resetGame();
-    // Whoever has been the turkey least often gets a turn (random among ties).
-    const fewest = Math.min(...this.list.map((p) => p.timesTurkey));
-    const turkey = pick(this.list.filter((p) => p.timesTurkey === fewest));
-    this.turkeyId = turkey.id;
-    turkey.timesTurkey += 1;
+    // Whoever has been a turkey least often gets a turn (random among ties).
+    const chosen = shuffle(this.list)
+      .sort((a, b) => a.timesTurkey - b.timesTurkey)
+      .slice(0, turkeyCount(this.list.length));
+    for (const p of chosen) {
+      p.timesTurkey += 1;
+      this.turkeys.set(p.id, {
+        hp: RULES.turkeyHp, alive: true, fled: false, boostsLeft: RULES.boosts, boostUntil: 0,
+        jumpAt: -Infinity, lastHitAt: 0, history: [], awayTimer: null
+      });
+    }
 
     // Everyone starts facing the most open direction rather than a wall.
     const openWay = (x, y) => {
@@ -114,9 +126,12 @@ class Room extends BaseRoom {
       }
       return World.normAngle(best);
     };
-    const [tx, ty] = pick(World.TURKEY_SPAWNS);
-    Object.assign(turkey, { x: tx, y: ty, a: openWay(tx, ty) });
-    shuffle(this.list.filter((p) => p !== turkey)).forEach((p, i) => {
+    const turkeySpots = shuffle(World.TURKEY_SPAWNS);
+    chosen.forEach((p, i) => {
+      const [x, y] = turkeySpots[i % turkeySpots.length];
+      Object.assign(p, { x, y, a: openWay(x, y) });
+    });
+    shuffle(this.list.filter((p) => !this.isTurkey(p))).forEach((p, i) => {
       const [x, y] = World.PILGRIM_SPAWNS[i % World.PILGRIM_SPAWNS.length];
       Object.assign(p, { x, y, a: openWay(x, y) });
     });
@@ -133,22 +148,29 @@ class Room extends BaseRoom {
     this.phase = 'playing';
     this.headStartUntil = Date.now() + dur(HEAD_START_MS);
     for (const p of this.list) p.lastMoveAt = Date.now();
-    this.setTimer(dur(this.settings.duration * 1000), () => this.endGame('turkey'));
-    this.gobbleTimer = setInterval(() => this.gobble(), dur(GOBBLE_EVERY_MS));
+    this.setTimer(dur(this.settings.duration * 1000), () => this.endGame('turkeys'));
     this.broadcast();
   }
 
-  endGame(winner, killerId = null) {
+  /** winner: 'turkeys' | 'pilgrims' | null (the turkeys left). */
+  endGame(winner) {
     if (this.phase === 'end') return;
     this.clearTimer();
     this.stopLoops();
     this.phase = 'end';
-    this.result = { winner, killerId };
-    if (winner === 'turkey' && this.turkey) this.turkey.score += 3;
-    if (winner === 'pilgrims') {
-      for (const p of this.list) if (p.id !== this.turkeyId) p.score += p.id === killerId ? 2 : 1;
+    this.result = { winner, kills: this.kills };
+    for (const p of this.list) {
+      const t = this.turkeyState(p);
+      if (winner === 'turkeys' && t) p.score += t.alive ? 3 : 1;
+      if (winner === 'pilgrims' && !t) p.score += 1;
     }
     this.broadcast();
+  }
+
+  /** Every turkey down (or gone)? Then the hunt is over. */
+  checkHuntOver() {
+    if (this.phase !== 'playing' || this.aliveTurkeys.length > 0) return;
+    this.endGame(this.kills.length ? 'pilgrims' : null);
   }
 
   backToLobby() {
@@ -165,7 +187,9 @@ class Room extends BaseRoom {
 
   frozen(p) {
     if (this.phase !== 'playing') return true;
-    return this.roleOf(p) === 'pilgrim' && Date.now() < this.headStartUntil;
+    const t = this.turkeyState(p);
+    if (t) return !t.alive;
+    return Date.now() < this.headStartUntil;
   }
 
   /** A phone reports where it moved to. Accept it if it's physically possible, else correct it. */
@@ -190,23 +214,25 @@ class Room extends BaseRoom {
     if (dist > allowed) { dx *= allowed / dist; dy *= allowed / dist; }
     [p.x, p.y] = World.move(p.x, p.y, dx, dy);
     if (Math.hypot(p.x - x, p.y - y) > 0.3) this.emit(p.socketId, 'fix', { x: p.x, y: p.y });
-    if (p.id === this.turkeyId) {
-      this.history.push({ t: now, x: p.x, y: p.y });
-      while (this.history.length && now - this.history[0].t > HISTORY_MS) this.history.shift();
+    const t = this.turkeyState(p);
+    if (t) {
+      t.history.push({ t: now, x: p.x, y: p.y });
+      while (t.history.length && now - t.history[0].t > HISTORY_MS) t.history.shift();
     }
     return true;
   }
 
-  /** Where the turkey was `ms` ago (for shots aimed at what the shooter saw). */
-  turkeyAt(msAgo) {
-    const t = Date.now() - msAgo;
-    let best = this.turkey;
-    for (const h of this.history) if (h.t <= t) best = h;
+  /** Where a turkey was `ms` ago (for shots aimed at what the shooter saw). */
+  turkeyAt(p, msAgo) {
+    const t = this.turkeyState(p);
+    const when = Date.now() - msAgo;
+    let best = { t: Date.now(), x: p.x, y: p.y };
+    for (const h of t.history) if (h.t <= when) best = h;
     return best;
   }
 
   shoot(p, payload) {
-    if (this.roleOf(p) !== 'pilgrim') return { ok: false, error: 'Turkeys can’t shoot!' };
+    if (this.isTurkey(p)) return { ok: false, error: 'Turkeys can’t shoot!' };
     if (this.frozen(p)) return { ok: false, error: 'Not yet!' };
     const now = Date.now();
     if (now - p.lastFireAt < RULES.fireCooldownMs) return { ok: false, error: 'Reloading…' };
@@ -216,50 +242,66 @@ class Room extends BaseRoom {
     p.a = World.normAngle(a);
 
     const wall = World.castRay(p.x, p.y, p.a, RULES.shotRange);
-    const turkey = this.turkey;
-    let hitAt = null;
-    if (turkey) {
-      for (const at of [turkey, this.turkeyAt(REWIND_MS)]) {
-        const t = World.rayHitsCircle(p.x, p.y, p.a, at.x, at.y, RULES.hitRadius);
-        if (t != null && t < wall.dist && (hitAt == null || t < hitAt)) hitAt = t;
+    // Nearest turkey in the line of fire. A turkey in the air (now, or when the shooter saw it)
+    // lets the shot pass underneath.
+    let target = null;
+    let hitAt = Infinity;
+    let dodged = false;
+    for (const turkey of this.aliveTurkeys) {
+      const t = this.turkeyState(turkey);
+      for (const [pos, when] of [[{ x: turkey.x, y: turkey.y }, now], [this.turkeyAt(turkey, REWIND_MS), now - REWIND_MS]]) {
+        const d = World.rayHitsCircle(p.x, p.y, p.a, pos.x, pos.y, RULES.hitRadius);
+        if (d == null || d >= wall.dist) continue;
+        if (this.airborne(t, now) || this.airborne(t, when)) { dodged = true; continue; }
+        if (d < hitAt) { hitAt = d; target = turkey; }
       }
     }
-    const reach = hitAt ?? wall.dist;
-    const shot = {
-      by: p.id,
-      from: [p.x, p.y],
-      to: [p.x + Math.cos(p.a) * reach, p.y + Math.sin(p.a) * reach],
-      hit: hitAt != null
-    };
-    const damaging = shot.hit && now - this.lastHitAt >= INVULNERABLE_MS;
-    if (damaging) {
-      this.hp -= 1;
-      this.lastHitAt = now;
+    const t = target && this.turkeyState(target);
+    const damage = Boolean(t && now - t.lastHitAt >= INVULNERABLE_MS);
+    if (damage) {
+      t.hp -= 1;
+      t.lastHitAt = now;
       p.hits += 1;
+      if (t.hp <= 0) {
+        t.alive = false;
+        this.kills.push({ turkeyId: target.id, by: p.id });
+        p.score += 2;
+      }
     }
-    this.emitAll('shot', { ...shot, damage: damaging, hp: this.hp });
-    if (damaging && this.hp <= 0) this.endGame('pilgrims', p.id);
-    else if (damaging) this.broadcast();
-    return { ok: true, hit: shot.hit, damage: damaging };
+    // Phones get the full shot (for effects); the TV only learns that someone fired and whether
+    // it hit, never where, so it can't give a turkey away.
+    const msg = { by: p.id, hit: Boolean(target), damage, dodged: dodged && !target, turkeyId: damage ? target.id : null, hp: t ? t.hp : null, killed: Boolean(t && !t.alive) };
+    if (this.hostSocketId) this.emit(this.hostSocketId, 'shot', { ...msg, from: [p.x, p.y] });
+    for (const q of this.players.values()) if (q.socketId) this.emit(q.socketId, 'shot', msg);
+    if (damage) { this.broadcast(); this.checkHuntOver(); }
+    return { ok: true, hit: Boolean(target), damage, dodged: msg.dodged, killed: msg.killed };
   }
 
-  /** The turkey spends one of its speed boosts. */
+  /** A turkey spends one of its speed boosts. */
   boost(p) {
-    if (this.roleOf(p) !== 'turkey') return { ok: false, error: 'Only the turkey can boost!' };
-    if (this.phase !== 'playing') return { ok: false, error: 'Not yet!' };
-    if (this.boosting) return { ok: false, error: 'Already boosting!' };
-    if (this.boostsLeft <= 0) return { ok: false, error: 'No boosts left!' };
-    this.boostsLeft -= 1;
-    this.boostUntil = Date.now() + RULES.boostMs;
-    this.emitAll('boost', { left: this.boostsLeft, ms: RULES.boostMs });
+    const t = this.turkeyState(p);
+    if (!t) return { ok: false, error: 'Only turkeys can boost!' };
+    if (this.frozen(p)) return { ok: false, error: 'Not now!' };
+    if (Date.now() < t.boostUntil) return { ok: false, error: 'Already boosting!' };
+    if (t.boostsLeft <= 0) return { ok: false, error: 'No boosts left!' };
+    t.boostsLeft -= 1;
+    t.boostUntil = Date.now() + RULES.boostMs;
+    this.emitAll('boost', { ms: RULES.boostMs });
     this.broadcast();
-    return { ok: true, left: this.boostsLeft, ms: RULES.boostMs };
+    return { ok: true, left: t.boostsLeft, ms: RULES.boostMs };
   }
 
-  gobble() {
-    const t = this.turkey;
-    if (this.phase !== 'playing' || !t) return;
-    this.emitAll('gobble', { x: t.x, y: t.y });
+  /** A turkey hops: shots pass underneath while it's in the air. */
+  jump(p) {
+    const t = this.turkeyState(p);
+    if (!t) return { ok: false, error: 'Only turkeys can jump!' };
+    if (this.frozen(p)) return { ok: false, error: 'Not now!' };
+    const now = Date.now();
+    if (now - t.jumpAt < RULES.jumpCooldownMs) return { ok: false, error: 'Catch your breath!' };
+    t.jumpAt = now;
+    // Only phones need this (to draw the hop); the TV never sees turkeys.
+    for (const q of this.players.values()) if (q.socketId && q !== p) this.emit(q.socketId, 'jump', { id: p.id });
+    return { ok: true };
   }
 
   emitAll(event, payload) {
@@ -267,37 +309,32 @@ class Room extends BaseRoom {
     for (const p of this.players.values()) if (p.socketId) this.emit(p.socketId, event, payload);
   }
 
-  /** Is any pilgrim close enough, with a clear line, to see the turkey? (For the TV.) */
-  turkeySpotted() {
-    const t = this.turkey;
-    if (!t) return false;
-    return this.list.some((p) => p.id !== t.id && p.connected
-      && Math.hypot(p.x - t.x, p.y - t.y) <= RULES.seeRange
-      && World.lineOfSight(p.x, p.y, t.x, t.y));
-  }
-
   sendSnapshot() {
-    const all = this.list.map((p) => [p.id, +p.x.toFixed(2), +p.y.toFixed(2), +p.a.toFixed(2)]);
-    const spotted = this.turkeySpotted();
-    // The TV only shows the turkey while a pilgrim can see it (everyone in the room watches the TV).
-    if (this.hostSocketId) {
-      this.emit(this.hostSocketId, 'snap', { p: spotted ? all : all.filter((e) => e[0] !== this.turkeyId), spotted });
-    }
-    for (const p of this.players.values()) if (p.socketId) this.emit(p.socketId, 'snap', { p: all, spotted });
+    // Bagged turkeys leave the field.
+    const onField = this.list.filter((p) => !this.isTurkey(p) || this.turkeyState(p).alive);
+    const all = onField.map((p) => [p.id, +p.x.toFixed(2), +p.y.toFixed(2), +p.a.toFixed(2)]);
+    // The TV never shows turkeys: everyone in the room can see it.
+    if (this.hostSocketId) this.emit(this.hostSocketId, 'snap', { p: all.filter((e) => !this.turkeys.has(e[0])) });
+    for (const p of this.players.values()) if (p.socketId) this.emit(p.socketId, 'snap', { p: all });
   }
 
   onPlayerLeft(player) {
-    if (player.id === this.turkeyId && this.phase === 'playing') {
-      clearTimeout(this.awayTimer);
-      this.awayTimer = setTimeout(() => {
-        if (!this.turkey?.connected && this.phase === 'playing') this.endGame(null);
-      }, dur(TURKEY_AWAY_MS));
-    }
+    const t = this.turkeyState(player);
+    if (!t || !t.alive || this.phase !== 'playing') return;
+    clearTimeout(t.awayTimer);
+    t.awayTimer = setTimeout(() => {
+      if (player.connected || this.phase !== 'playing' || !t.alive) return;
+      t.alive = false; // flew the coop
+      t.fled = true;
+      this.broadcast();
+      this.checkHuntOver();
+    }, dur(TURKEY_AWAY_MS));
   }
 
   attach(player, socketId) {
     super.attach(player, socketId);
-    if (player.id === this.turkeyId) clearTimeout(this.awayTimer);
+    const t = this.turkeyState(player);
+    if (t) clearTimeout(t.awayTimer);
   }
 
   handleAction(event, player, payload) {
@@ -305,6 +342,7 @@ class Room extends BaseRoom {
       case 'player:move': return this.movePlayer(player, payload);
       case 'player:shoot': return this.shoot(player, payload);
       case 'player:boost': return this.boost(player);
+      case 'player:jump': return this.jump(player);
       default: return false;
     }
   }
@@ -323,12 +361,9 @@ class Room extends BaseRoom {
       settings: this.settings,
       durationOptions: DURATION_OPTIONS,
       rules: RULES,
-      turkeyId: this.phase === 'lobby' ? null : this.turkeyId,
-      hp: this.hp,
-      boostsLeft: this.boostsLeft,
-      boosting: this.boosting ? this.boostUntil - Date.now() : 0,
+      // Health and boosts only, never positions.
+      turkeys: this.phase === 'lobby' ? [] : [...this.turkeys].map(([id, t]) => ({ id, hp: t.hp, alive: t.alive, fled: t.fled, boostsLeft: t.boostsLeft })),
       headStart: this.phase === 'playing' ? Math.max(0, this.headStartUntil - Date.now()) : live ? dur(HEAD_START_MS) : 0,
-      gobbleEvery: dur(GOBBLE_EVERY_MS),
       result: this.result,
       players: this.playersView().map((p) => {
         const full = this.players.get(p.id);
@@ -344,13 +379,17 @@ class Room extends BaseRoom {
   playerView(p) {
     const v = this.baseView();
     v.role = 'player';
+    const t = this.turkeyState(p);
     v.me = {
       id: p.id, name: p.name, color: p.color, score: p.score, vip: this.vip === p,
       role: this.phase === 'lobby' ? null : this.roleOf(p),
-      x: p.x, y: p.y, a: p.a, hits: p.hits || 0
+      x: p.x, y: p.y, a: p.a, hits: p.hits || 0,
+      alive: t ? t.alive : true,
+      boostsLeft: t ? t.boostsLeft : 0,
+      boosting: t && Date.now() < t.boostUntil ? t.boostUntil - Date.now() : 0
     };
     return v;
   }
 }
 
-module.exports = { Room, MIN_PLAYERS, MAX_PLAYERS, DURATION_OPTIONS, HEAD_START_MS, INVULNERABLE_MS };
+module.exports = { Room, MIN_PLAYERS, MAX_PLAYERS, DURATION_OPTIONS, HEAD_START_MS, INVULNERABLE_MS, turkeyCount };

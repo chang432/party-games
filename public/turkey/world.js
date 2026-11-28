@@ -39,15 +39,17 @@
     radius: 0.25, // body size in tiles
     pilgrimSpeed: 2.6, // tiles / s
     turkeySpeed: 4.7, // very fast
-    fov: (66 * Math.PI) / 180,
-    fireCooldownMs: 700,
+    fov: (90 * Math.PI) / 180, // wide, so you can see more around you on a small screen
+    fireCooldownMs: 3000, // a blunderbuss takes a while to reload
     turkeyHp: 3,
     boosts: 3, // speed boosts the turkey can use per round
     boostMs: 2000,
     boostMultiplier: 1.8,
+    jumpMs: 700, // turkeys hop; shots pass under them while airborne
+    jumpCooldownMs: 1400,
+    jumpHeight: 0.6, // tiles, for drawing
     hitRadius: 0.5, // generous: you're aiming with a thumb
-    shotRange: 16,
-    seeRange: 9 // how far pilgrims can spot the turkey for the TV
+    shotRange: 16
   };
 
   const PILGRIM_SPAWNS = [

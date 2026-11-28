@@ -107,23 +107,32 @@
   const KEY_TURN = 2.6; // rad / s
   const me = { x: 0, y: 0, a: 0 };
   const others = new Map(); // id → { x, y, a, tx, ty, moving }
+  const jumps = new Map(); // id → performance.now() when that turkey hopped
   const input = { fx: 0, fy: 0, turn: 0 }; // stick forward/strafe (−1…1), pending turn (rad)
   const keys = new Set();
   const fx = { kick: 0, flash: 0, hurt: 0, hit: 0, boost: 0 };
   let boostEnd = 0;
+  let myJumpAt = -Infinity;
   let headStartEnd = 0;
   let lastSent = 0;
   let sentKey = '';
   let lastFire = 0;
-  let gobbleUntil = 0;
-  let gobbleAt = null;
   let view = null;
   let minimap = null;
   let loopOn = false;
   let roundKey = null;
 
   const live = () => state && (state.phase === 'countdown' || state.phase === 'playing');
-  const frozen = () => !state || state.phase !== 'playing' || (state.me.role === 'pilgrim' && Date.now() < headStartEnd);
+  const turkeyIds = () => new Set((state?.turkeys || []).map((t) => t.id));
+  const isTurkey = () => state?.me.role === 'turkey';
+  const frozen = () => !state || state.phase !== 'playing' || state.me.alive === false
+    || (!isTurkey() && Date.now() < headStartEnd);
+
+  /** Height of a hop (tiles) for one that started at `start` (performance.now() time). */
+  function hopHeight(start) {
+    const t = (performance.now() - start) / state.rules.jumpMs;
+    return t >= 0 && t < 1 ? 4 * state.rules.jumpHeight * t * (1 - t) : 0;
+  }
 
   socket.on('snap', (m) => {
     if (!state) return;
@@ -138,44 +147,75 @@
     for (const id of others.keys()) if (!seen.has(id)) others.delete(id);
   });
   socket.on('fix', (p) => { me.x = p.x; me.y = p.y; });
-  socket.on('gobble', (g) => { gobbleUntil = Date.now() + 2500; gobbleAt = g; banner('GOBBLE GOBBLE! 🦃', 1500); });
+  socket.on('jump', (j) => jumps.set(j.id, performance.now()));
   socket.on('shot', (s) => {
-    if (s.damage && state?.me.role === 'turkey') { fx.hurt = 1; banner(s.hp > 0 ? `You’re hit! ${'❤️'.repeat(s.hp)} left` : 'You’re hit!', 1200); }
+    if (!state) return;
+    if (s.turkeyId === state.me.id) {
+      fx.hurt = 1;
+      banner(s.killed ? 'You got bagged! 🍗' : `You’re hit! ${'❤️'.repeat(s.hp)} left`, 1400);
+    } else if (s.killed && s.by !== state.me.id) {
+      banner(isTurkey() ? 'Your flockmate got bagged! 😱' : 'A turkey is down! 🍗', 1400);
+    }
   });
 
   function boost() {
-    if (state?.me.role !== 'turkey' || frozen()) return;
+    if (!isTurkey() || frozen()) return;
     if (Date.now() < boostEnd) return;
-    if (!(state.boostsLeft > 0)) { banner('No boosts left!', 900); return; }
+    if (!(state.me.boostsLeft > 0)) { banner('No boosts left!', 900); return; }
     boostEnd = Date.now() + state.rules.boostMs; // start right away; the server confirms
-    state.boostsLeft -= 1;
-    updateBoostButton();
+    state.me.boostsLeft -= 1;
+    updateButtons();
     banner('ZOOM! 💨', 900);
     socket.emit('player:boost', null, (res) => {
       if (!res?.ok) { boostEnd = 0; banner(res?.error || 'Can’t boost', 900); }
     });
   }
 
-  function updateBoostButton() {
-    const btn = $('#tk-boost');
-    if (!btn || !state) return;
-    const left = state.boostsLeft ?? 0;
-    $('#tk-boost-count').textContent = '●'.repeat(left) + '○'.repeat(Math.max(0, state.rules.boosts - left));
-    btn.disabled = left <= 0;
-    btn.classList.toggle('on', Date.now() < boostEnd);
+  function jump() {
+    if (!isTurkey() || frozen()) return;
+    const now = performance.now();
+    if (now - myJumpAt < state.rules.jumpCooldownMs) return;
+    myJumpAt = now; // hop right away; the server keeps its own clock for dodging
+    socket.emit('player:jump', null, () => {});
   }
 
   function fire() {
-    if (state?.me.role !== 'pilgrim' || frozen()) return;
+    if (isTurkey() || frozen()) return;
     const now = Date.now();
-    if (now - lastFire < state.rules.fireCooldownMs) return;
+    if (now - lastFire < state.rules.fireCooldownMs) { banner('Reloading…', 500); return; }
     lastFire = now;
     fx.kick = 1;
     fx.flash = 1;
     socket.emit('player:shoot', { a: me.a }, (res) => {
-      if (res?.damage) { fx.hit = 1; banner('HIT! 🎯', 700); }
-      else if (res?.hit) banner('Grazed it!', 600);
+      if (!res?.ok) return;
+      if (res.killed) { fx.hit = 1; banner('TURKEY DOWN! 🍗', 1200); }
+      else if (res.damage) { fx.hit = 1; banner('HIT! 🎯', 800); }
+      else if (res.dodged) banner('It jumped over your shot! 🦘', 1000);
+      else if (res.hit) banner('Grazed it!', 600);
     });
+  }
+
+  function updateButtons() {
+    if (!state) return;
+    const boostBtn = $('#tk-boost');
+    if (boostBtn) {
+      const left = state.me.boostsLeft ?? 0;
+      $('#tk-boost-count').textContent = '●'.repeat(left) + '○'.repeat(Math.max(0, state.rules.boosts - left));
+      boostBtn.disabled = left <= 0;
+      boostBtn.classList.toggle('on', Date.now() < boostEnd);
+    }
+    const jumpBtn = $('#tk-jump');
+    if (jumpBtn) {
+      const ready = Math.min(1, (performance.now() - myJumpAt) / state.rules.jumpCooldownMs);
+      jumpBtn.style.setProperty('--ready', ready);
+      jumpBtn.classList.toggle('cooling', ready < 1);
+    }
+    const fireBtn = $('#tk-fireBtn');
+    if (fireBtn) {
+      const ready = Math.min(1, (Date.now() - lastFire) / state.rules.fireCooldownMs);
+      fireBtn.style.setProperty('--ready', ready);
+      fireBtn.classList.toggle('cooling', ready < 1);
+    }
   }
 
   let bannerTimer = null;
@@ -206,7 +246,7 @@
     if (len > 1) { f /= len; s /= len; }
     if (!frozen() && len > 0.05) {
       const boosted = Date.now() < boostEnd ? state.rules.boostMultiplier : 1;
-      const speed = state.me.role === 'turkey' ? state.rules.turkeySpeed * boosted : state.rules.pilgrimSpeed;
+      const speed = isTurkey() ? state.rules.turkeySpeed * boosted : state.rules.pilgrimSpeed;
       const dx = (Math.cos(me.a) * f + Math.cos(me.a + Math.PI / 2) * s) * speed * dt;
       const dy = (Math.sin(me.a) * f + Math.sin(me.a + Math.PI / 2) * s) * speed * dt;
       [me.x, me.y] = TurkeyWorld.move(me.x, me.y, dx, dy);
@@ -239,9 +279,10 @@
     }
     g.drawImage(minimap._base, 0, 0);
     const dot = (x, y, col, r = 2) => { g.fillStyle = col; g.fillRect(Math.round(x * size) - r, Math.round(y * size) - r, r * 2, r * 2); };
-    if (state.me.role === 'pilgrim') {
-      for (const [id, o] of others) if (id !== state.turkeyId) dot(o.x, o.y, '#9ad1ff');
-      if (gobbleAt && Date.now() < gobbleUntil && Math.floor(Date.now() / 200) % 2) dot(gobbleAt.x, gobbleAt.y, '#ff3b3b', 3);
+    // You see your own side: pilgrims see pilgrims, turkeys see their flockmate. Never the other side.
+    const tIds = turkeyIds();
+    for (const [id, o] of others) {
+      if (tIds.has(id) === isTurkey()) dot(o.x, o.y, isTurkey() ? '#f0a030' : '#9ad1ff');
     }
     dot(me.x, me.y, '#fff');
     g.strokeStyle = '#fff';
@@ -259,10 +300,15 @@
     const dt = Math.min(0.1, (now - lastFrame) / 1000);
     lastFrame = now;
     step(dt);
-    if (state.me.role === 'turkey') updateBoostButton();
+    updateButtons();
     if (view) {
-      const list = [...others].map(([id, o]) => ({ x: o.x, y: o.y, moving: o.moving, kind: id === state.turkeyId ? 'turkey' : 'pilgrim' }));
-      view.render({ ...me, role: state.me.role }, list, fx);
+      const tIds = turkeyIds();
+      const list = [...others].map(([id, o]) => ({
+        x: o.x, y: o.y, moving: o.moving,
+        kind: tIds.has(id) ? 'turkey' : 'pilgrim',
+        z: jumps.has(id) ? hopHeight(jumps.get(id)) : 0
+      }));
+      view.render({ ...me, z: isTurkey() ? hopHeight(myJumpAt) : 0, role: state.me.role }, list, fx);
     }
     drawMinimap();
     const hs = $('#tk-headstart');
@@ -270,7 +316,8 @@
       const left = Math.ceil((headStartEnd - Date.now()) / 1000);
       const show = state.phase === 'playing' && left > 0;
       hs.hidden = !show;
-      if (show) hs.textContent = state.me.role === 'pilgrim' ? `Head start for the turkey… ${left}` : `RUN! Pilgrims released in ${left}`;
+      const n = state.turkeys.length;
+      if (show) hs.textContent = isTurkey() ? `RUN! Pilgrims released in ${left}` : `Head start for the turkey${n === 1 ? '' : 's'}… ${left}`;
     }
     requestAnimationFrame(loop);
   }
@@ -343,7 +390,7 @@
 
   window.addEventListener('keydown', (e) => {
     if (!live() || e.target.closest?.('input')) return;
-    if (e.code === 'Space') { e.preventDefault(); fire(); return; }
+    if (e.code === 'Space') { e.preventDefault(); if (isTurkey()) jump(); else fire(); return; }
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') { boost(); return; }
     keys.add(e.code);
     if (e.code.startsWith('Arrow')) e.preventDefault();
@@ -361,7 +408,7 @@
     return screen(
       h('div', { class: 'big-emoji', text: '🦃' }),
       h('h2', { class: 'center', text: `You’re in, ${s.me.name}!` }),
-      h('p', { class: 'center muted', text: `${count} player${count === 1 ? '' : 's'} · one of you will be the turkey…` }),
+      h('p', { class: 'center muted', text: `${count} player${count === 1 ? '' : 's'} · ${count >= 4 ? 'two of you' : 'one of you'} will be turkeys…` }),
       h('p', { class: 'center muted small', text: 'Tip: turn your phone sideways for the best view.' }),
       s.me.vip
         ? h('button', {
@@ -373,58 +420,73 @@
     );
   }
 
-  function hearts(hp, max) {
-    return '❤️'.repeat(Math.max(0, hp)) + '🤍'.repeat(Math.max(0, max - hp));
+  const hearts = (hp, max) => '❤️'.repeat(Math.max(0, hp)) + '🤍'.repeat(Math.max(0, max - hp));
+
+  /** Turkeys see their own hearts; pilgrims see every turkey's (health only, never where). */
+  function hudHearts(s) {
+    if (isTurkey()) return hearts(s.turkeys.find((t) => t.id === s.me.id)?.hp ?? 0, s.rules.turkeyHp);
+    return s.turkeys.map((t) => (t.alive ? `🦃${hearts(t.hp, s.rules.turkeyHp)}` : '🍗')).join('  ');
   }
 
   function gameScreen(s) {
     view = TurkeyRender.createView();
     minimap = h('canvas', { class: 'tk-minimap', width: TurkeyWorld.W * 4, height: TurkeyWorld.H * 4 });
-    const turkey = s.me.role === 'turkey';
+    const turkey = isTurkey();
+    const mates = s.turkeys.filter((t) => t.id !== s.me.id).map((t) => s.players.find((p) => p.id === t.id)?.name).filter(Boolean);
     const stick = h('div', { class: 'tk-stick' }, h('div', { class: 'tk-ring' }), h('div', { class: 'tk-knob' }), h('span', { class: 'tk-hint', text: 'move' }));
     const look = h('div', { class: 'tk-look' },
       h('span', { class: 'tk-hint', text: 'drag to look' }),
-      !turkey && h('button', { class: 'tk-fire', type: 'button', text: '🔥', 'aria-label': 'Fire', onpointerdown: (e) => { e.preventDefault(); fire(); } }),
+      !turkey && h('button', { class: 'tk-fire', id: 'tk-fireBtn', type: 'button', text: '🔥', 'aria-label': 'Fire', onpointerdown: (e) => { e.preventDefault(); fire(); } }),
+      turkey && h('button', { class: 'tk-fire tk-jump', id: 'tk-jump', type: 'button', 'aria-label': 'Jump', onpointerdown: (e) => { e.preventDefault(); jump(); } },
+        h('span', { text: '🦘' }), h('span', { class: 'tk-boost-count', text: 'JUMP' })),
       turkey && h('button', { class: 'tk-fire tk-boost', id: 'tk-boost', type: 'button', 'aria-label': 'Speed boost', onpointerdown: (e) => { e.preventDefault(); boost(); } },
         h('span', { text: '💨' }), h('span', { id: 'tk-boost-count', class: 'tk-boost-count' })));
     attachControls(stick, look);
+    const n = s.turkeys.length;
     const reveal = s.phase === 'countdown' && h('div', { class: 'tk-reveal' },
       h('div', { class: 'tk-reveal-emoji', text: turkey ? '🦃' : '🎩' }),
-      h('h2', { text: turkey ? 'You’re the TURKEY!' : 'You’re a PILGRIM' }),
+      h('h2', { text: turkey ? 'You’re a TURKEY!' : 'You’re a PILGRIM' }),
       h('p', { text: turkey
-        ? `You’re fast. Run, hide and survive ${s.settings.duration} seconds. ${s.rules.turkeyHp} hits and you’re dinner.`
-        : `Find the turkey and blast it ${s.rules.turkeyHp} times before time runs out. It gets a head start!` }),
+        ? `${mates.length ? `${mates.join(' & ')} is a turkey too. ` : ''}Run, hide and survive ${s.settings.duration} seconds. Jump 🦘 over shots and boost 💨 to escape. ${s.rules.turkeyHp} hits and you’re dinner.`
+        : `${n === 1 ? 'A turkey is' : `${n} turkeys are`} loose. Hit each one ${s.rules.turkeyHp} times before time runs out. Your blunderbuss takes ${s.rules.fireCooldownMs / 1000}s to reload, and turkeys can jump!` }),
       h('div', { class: 'tk-reveal-count', 'data-countdown': '' }));
     return h('main', { class: `tk-game ${turkey ? 'is-turkey' : 'is-pilgrim'}` },
       view.canvas,
       h('div', { class: 'tk-hud' },
         h('span', { class: 'tk-role', text: turkey ? '🦃 TURKEY' : '🎩 PILGRIM' }),
-        h('span', { class: 'tk-hp', id: 'tk-hp', text: hearts(s.hp, s.rules.turkeyHp) }),
+        h('span', { class: 'tk-hp', id: 'tk-hp', text: hudHearts(s) }),
         h('span', { class: 'timer', 'data-timer': '' })),
       minimap,
       h('div', { id: 'tk-headstart', class: 'tk-headstart', hidden: true }),
       h('div', { id: 'tk-banner', class: 'tk-banner', hidden: true }),
       h('div', { class: 'tk-controls' }, stick, look),
+      h('div', { id: 'tk-dead', class: 'tk-reveal tk-dead', hidden: true },
+        h('div', { class: 'tk-reveal-emoji', text: '🍗' }),
+        h('h2', { text: 'You got bagged!' }),
+        h('p', { id: 'tk-dead-text' })),
       reveal
     );
   }
 
   function endScreen(s) {
     const r = s.result || {};
-    const iWasTurkey = s.me.role === 'turkey';
-    const killer = s.players.find((p) => p.id === r.killerId);
-    const won = (r.winner === 'turkey' && iWasTurkey) || (r.winner === 'pilgrims' && !iWasTurkey);
-    const title = r.winner === 'turkey' ? 'The turkey escaped!' : r.winner === 'pilgrims' ? 'Turkey dinner! 🍗' : 'The turkey flew the coop';
+    const iWasTurkey = isTurkey();
+    const won = (r.winner === 'turkeys' && iWasTurkey) || (r.winner === 'pilgrims' && !iWasTurkey);
+    const name = (id) => s.players.find((p) => p.id === id)?.name ?? '?';
+    const plural = s.turkeys.length > 1;
+    const title = r.winner === 'turkeys' ? (plural ? 'The turkeys escaped!' : 'The turkey escaped!')
+      : r.winner === 'pilgrims' ? 'Turkey dinner! 🍗' : 'The turkeys flew the coop';
+    const tIds = turkeyIds();
     const sorted = [...s.players].sort((a, b) => b.score - a.score);
     return screen(
-      h('div', { class: 'big-emoji', text: r.winner === 'turkey' ? '🦃' : r.winner === 'pilgrims' ? '🍗' : '🪶' }),
+      h('div', { class: 'big-emoji', text: r.winner === 'turkeys' ? '🦃' : r.winner === 'pilgrims' ? '🍗' : '🪶' }),
       h('h2', { class: 'center', text: title }),
       h('p', { class: 'center', text: r.winner ? (won ? 'You win!' : 'You lose!') : '' }),
-      killer && h('p', { class: 'center muted', text: `${killer.name} landed the final shot.` }),
+      (r.kills || []).map((k) => h('p', { class: 'center muted', text: `${name(k.by)} bagged ${name(k.turkeyId)} 🍗` })),
       h('div', { class: 'mini-board' },
         sorted.map((p, i) => h('div', { class: p.id === s.me.id ? 'me' : '', style: { '--c': p.color } },
-          h('span', { text: `${i + 1}. ${p.name}${p.id === s.turkeyId ? ' 🦃' : ''}` }), h('span', { text: `${p.score} pt${p.score === 1 ? '' : 's'}` })))),
-      s.me.vip && h('button', { class: 'btn block', text: 'Play again (new turkey)', onclick: () => socket.emit('game:again') }),
+          h('span', { text: `${i + 1}. ${p.name}${tIds.has(p.id) ? ' 🦃' : ''}` }), h('span', { text: `${p.score} pt${p.score === 1 ? '' : 's'}` })))),
+      s.me.vip && h('button', { class: 'btn block', text: 'Play again (new turkeys)', onclick: () => socket.emit('game:again') }),
       !s.me.vip && h('p', { class: 'center muted', text: 'The ★ player can start another hunt.' }),
       h('button', { class: 'btn ghost block', text: 'Leave room', onclick: leave })
     );
@@ -462,10 +524,10 @@
         build = () => screen(h('h2', { class: 'center', text: 'Hang tight…' }));
     }
     // New round: start from where the server put us.
-    const rk = `${s.turkeyId}:${s.phase === 'lobby' || s.phase === 'end' ? s.phase : 'live'}`;
+    const rk = `${s.turkeys.map((t) => t.id).join()}:${s.phase === 'lobby' || s.phase === 'end' ? s.phase : 'live'}`;
     if (rk !== roundKey) {
       roundKey = rk;
-      if (live()) { me.x = s.me.x; me.y = s.me.y; me.a = s.me.a; others.clear(); }
+      if (live()) { me.x = s.me.x; me.y = s.me.y; me.a = s.me.a; others.clear(); jumps.clear(); myJumpAt = -Infinity; lastFire = 0; boostEnd = 0; }
     }
     if (s.phase === 'playing') headStartEnd = Date.now() + s.headStart;
     if (key !== lastKey) {
@@ -474,10 +536,15 @@
       app.replaceChildren(build());
     }
     const hp = $('#tk-hp');
-    if (hp) hp.textContent = hearts(s.hp, s.rules.turkeyHp);
-    if (s.phase === 'countdown') boostEnd = 0;
-    if (s.boosting > 0) boostEnd = Math.max(boostEnd, Date.now() + s.boosting); // e.g. after a reconnect
-    updateBoostButton();
+    if (hp) hp.textContent = hudHearts(s);
+    const dead = $('#tk-dead');
+    if (dead) {
+      dead.hidden = s.me.alive !== false;
+      const mate = s.turkeys.find((t) => t.id !== s.me.id && t.alive);
+      $('#tk-dead-text').textContent = mate ? 'Your flockmate is still out there. Wait for the hunt to end…' : 'Waiting for the hunt to end…';
+    }
+    if (s.me.boosting > 0) boostEnd = Math.max(boostEnd, Date.now() + s.me.boosting); // e.g. after a reconnect
+    updateButtons();
     Timer.set(s.remaining);
     if (live()) startLoop();
   }

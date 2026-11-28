@@ -8,6 +8,7 @@ Phone-controlled party games for 2–12 players. One screen (TV or laptop) hosts
 - **Turn-Based Soccer**: two teams of pucks and a ball. Everyone aims on their phone, then all the moves play out at once.
 - **Mini Golf**: five holes with walls, bumpers and sand. Take turns putting from your phone, and knock other balls around.
 - **Beer Pong**: Red vs Blue throw ping-pong balls at one waste basket against the clock, with new wind every throw.
+- **Turkey Hunt**: a pixelated first-person chase. Pilgrims hunt one very fast turkey around a farm maze.
 
 ## Zinger!
 
@@ -74,6 +75,21 @@ Courses are in `server/games/golf/courses.js` (polygons on a 1000 × 600 grid) a
 5. **Scoring:** a ball can clip the rim and bounce out. Each ball in is 1 point for your team. When time runs out, balls already in the air still count. The team with the most points wins, and a tie is a tie.
 
 The throw physics is in `server/games/pong/physics.js`: gravity, wind strength, and the basket's size and position.
+
+## Turkey Hunt
+
+1. Open **Turkey Hunt** from the menu (or `/turkey/host`). 2–12 players. Set how long the turkey must survive: **60, 90 or 120 seconds** (default 90).
+2. One player becomes the **turkey**: whoever has been the turkey the fewest times, chosen at random among ties, so it rotates over repeat games. Everyone else is a **pilgrim** with a blunderbuss. Each phone reveals your role during a 5-second countdown.
+3. **Phones:** each phone shows a pixelated first-person view of a farm maze full of stone walls, barns, hay bales, field stones and trees.
+   - Hold anywhere on the **left half** of the screen for a movement stick, and drag on the **right half** to look around. Pilgrims get a 🔥 **fire** button.
+   - Keyboard: WASD or the arrow keys to move, Q/E or ←/→ to turn, and Space to fire.
+   - It's best with the phone sideways. In portrait, the view sits on top and the controls go underneath.
+4. **The turkey** moves almost **twice as fast** as pilgrims, and gets a **3-second head start** while the pilgrims are held in place. It has 3 hearts, and after each hit it's briefly untouchable, so one volley can't finish it off.
+   - It also has **3 speed boosts** per round, used with the 💨 button or Shift on a keyboard. Each one makes it **1.8× faster for 2 seconds**, with speed streaks on its screen. The TV announces "The turkey is boosting!" without giving away where, and shows how many boosts are left.
+5. **Pilgrims** win by landing **3 hits**. Shots are instant and stop at walls. They're forgiving at close range and allow for a little lag. The turkey wins by **surviving the clock**. Points: a surviving turkey gets 3; if the turkey falls, the final shooter gets 2 and every other pilgrim gets 1.
+6. **The TV** shows a top-down map with every pilgrim, shot tracers and hits. Since everyone can see the TV, the **turkey only appears on it while a pilgrim has a clear line of sight to it**. Every 15 seconds the turkey **gobbles**, which shows its position on the TV and the pilgrims' minimaps for a moment.
+
+The map and movement rules live in `public/turkey/world.js`, which both the phones and the server load. Phones move themselves smoothly, and the server checks every move against speed limits and walls and decides every shot. Speeds, hit size and the turkey's health are set in `RULES`. The map is the `MAP` grid, where `#` is a stone wall, `W` a barn, `S` a field stone, `H` a hay bale, `T` a tree and `.` open ground.
 
 ## All games
 
@@ -155,13 +171,15 @@ server/games/sketchy/        Sketchy rules (lobby → choosing → drawing → t
 server/games/soccer/         Turn-Based Soccer rules (lobby → kickoff → planning ⇄ playing → goal → … → end) + puck physics
 server/games/golf/           Mini Golf rules (lobby → holeIntro → aiming ⇄ rolling → holeEnd → … → end), courses + ball physics
 server/games/pong/           Beer Pong rules (lobby → countdown → playing → buzzer → end) + throw physics
+server/games/turkey/         Turkey Hunt rules (lobby → countdown → playing → end): move checks, hitscan, snapshots
 public/index.html            Games menu (games are listed in public/js/menu.js)
-public/zinger/, undercover/, sketchy/, soccer/, golf/, pong/
+public/zinger/, undercover/, sketchy/, soccer/, golf/, pong/, turkey/
                              Each game's landing page, host screen and phone controller (plain JS, no build step);
                              sketchy/canvas.js renders strokes and captures touch drawing;
                              soccer/pitch.js draws the pitch (landscape on TV, rotated on phones) and plays replays;
                              golf/course.js draws each hole zoomed to fit, the aim guide line, and shot replays;
-                             pong/scene.js draws the side-view room, flying balls, wind streaks and aim arrow
+                             pong/scene.js draws the side-view room, flying balls, wind streaks and aim arrow;
+                             turkey/world.js (map + movement, also used by the server) and turkey/render.js (ray caster + pixel art)
 public/css, js/              Styles and DOM helpers shared by every game
 test/                        Unit + end-to-end tests that play full games with simulated players
 

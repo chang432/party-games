@@ -14,7 +14,8 @@ const GAMES = {
   sketchy: require('./games/sketchy/game').Room,
   soccer: require('./games/soccer/game').Room,
   golf: require('./games/golf/game').Room,
-  pong: require('./games/pong/game').Room
+  pong: require('./games/pong/game').Room,
+  turkey: require('./games/turkey/game').Room
 };
 const DEFAULT_GAME = 'zinger'; // older Zinger pages create rooms without naming a game
 

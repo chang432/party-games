@@ -54,6 +54,15 @@
       length: '2–5 min',
       color: '#ff8fab',
       emoji: '🏓'
+    },
+    {
+      slug: 'turkey',
+      name: 'Turkey Hunt',
+      tagline: 'A pixelated first-person chase round a farm maze. Pilgrims hunt one very fast turkey, and the turkey has to survive the clock.',
+      players: '2–12 players',
+      length: '2–5 min',
+      color: '#f08a24',
+      emoji: '🦃'
     }
   ];
 

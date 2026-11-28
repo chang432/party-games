@@ -167,7 +167,7 @@
     const others = s.players.filter((p) => p.connected && !p.ready && p.id !== s.me.id).length;
     $('#sc-wait').textContent = locked
       ? others ? `Waiting for ${others} more… (drag again to change)` : 'Here we go!'
-      : 'The dashed circle shows where you’ll stop if nothing’s in the way.';
+      : 'Dashed circle = where you’ll stop if nothing’s in the way.';
   }
 
   function lockIn(move) {
@@ -190,6 +190,24 @@
         h('b', { style: { color: s.teams.L.color }, text: s.score.L }), ' – ', h('b', { style: { color: s.teams.R.color }, text: s.score.R })),
       h('span', { class: 'timer', 'data-timer': '' })
     );
+  }
+
+  // The pitch fills whatever room is left between the header and the buttons, keeping its shape.
+  const PITCH_RATIO = 648 / 1100; // width / height of the portrait pitch
+  const boxObserver = new ResizeObserver((entries) => {
+    for (const { target } of entries) {
+      if (!target.isConnected) { boxObserver.unobserve(target); continue; }
+      const canvas = target.querySelector('canvas');
+      if (!canvas) continue;
+      const height = Math.floor(Math.min(target.clientHeight, target.clientWidth / PITCH_RATIO));
+      canvas.style.height = `${height}px`;
+      canvas.style.width = `${Math.floor(height * PITCH_RATIO)}px`;
+    }
+  });
+  function pitchBox() {
+    const box = h('div', { class: 'sc-phone-pitch' }, pitch.canvas);
+    boxObserver.observe(box);
+    return box;
   }
 
   const screen = (...kids) => h('main', { class: 'screen enter' }, kids);
@@ -220,7 +238,7 @@
     const team = s.teams[s.me.team];
     return pitchScreen(
       h('div', { class: 'sc-phone-line' }, 'You’re ', h('b', { style: { color: team.color }, text: team.name }), ' — attack ⬆ up the screen'),
-      h('div', { class: 'sc-phone-pitch' }, pitch.canvas),
+      pitchBox(),
       h('p', { class: 'center muted', text: 'Your puck has the white ring.' })
     );
   }
@@ -228,7 +246,7 @@
   function planningScreen(s) {
     return pitchScreen(
       h('div', { class: 'sc-phone-line' }, `Turn ${s.turn} · `, h('span', { id: 'sc-power' })),
-      h('div', { class: 'sc-phone-pitch' }, pitch.canvas),
+      pitchBox(),
       h('div', { class: 'sc-controls' },
         h('button', { id: 'sc-stay', class: 'btn ghost', text: 'Stay put', onclick: () => lockIn({ angle: 0, power: 0 }) }),
         h('button', { id: 'sc-lock', class: 'btn', text: 'Lock in move', onclick: () => aim && lockIn(aim) })),
@@ -239,7 +257,7 @@
   function playingScreen() {
     return pitchScreen(
       h('div', { class: 'sc-phone-line', text: 'Watch the big screen! 👀' }),
-      h('div', { class: 'sc-phone-pitch' }, pitch.canvas)
+      pitchBox()
     );
   }
 

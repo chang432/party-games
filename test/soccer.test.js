@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const { io: connect } = require('socket.io-client');
 const { createServer } = require('../server/index');
 const { Room } = require('../server/games/soccer/game');
-const { simulate, formation, launchSpeed, stoppingDistance, FIELD, PUCK_R, MAX_TRAVEL } = require('../server/games/soccer/physics');
+const { simulate, formation, launchSpeed, stoppingDistance, FIELD, PUCK_R, MAX_TRAVEL, PUCK_DECEL } = require('../server/games/soccer/physics');
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -35,7 +35,7 @@ function startPlanning(room) {
 }
 
 test('physics: power maps to how far a puck travels on its own', () => {
-  const d = stoppingDistance(launchSpeed(1), 700);
+  const d = stoppingDistance(launchSpeed(1), PUCK_DECEL);
   assert.ok(Math.abs(d - MAX_TRAVEL) < 8, `full power goes ~${MAX_TRAVEL} (got ${d})`);
   const r = simulate([{ id: 'a', team: 'L', x: 200, y: 100, angle: 0, power: 0.5 }], { x: 500, y: 500 });
   assert.ok(Math.abs(r.pucks[0].x - (200 + MAX_TRAVEL / 2)) < 10);

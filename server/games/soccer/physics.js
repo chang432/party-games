@@ -9,17 +9,17 @@ const PUCK_R = 26;
 const BALL_R = 15;
 const PUCK_MASS = 1;
 const BALL_MASS = 0.6;
-const PUCK_DECEL = 700; // units / s², constant rolling friction
-const BALL_DECEL = 520;
-const DRAG = 0.6; // extra exponential damping per second, keeps fast hits from sliding forever
-const MAX_TRAVEL = 520; // how far a puck goes on its own at full power
+const PUCK_DECEL = 420; // units / s², constant rolling friction
+const BALL_DECEL = 300;
+const DRAG = 0.35; // extra exponential damping per second, keeps fast hits from sliding forever
+const MAX_TRAVEL = 760; // how far a puck goes on its own at full power
 const WALL_BOUNCE = 0.75;
 const PUCK_BOUNCE = 0.8;
 const BALL_BOUNCE = 0.9;
 const POST_R = 6;
 const DT = 1 / 120;
 const RECORD_EVERY = 4; // 30 frames per second of playback
-const MAX_SECONDS = 9;
+const MAX_SECONDS = 12;
 const AFTER_GOAL_FRAMES = 18;
 const REST_SPEED = 6;
 
@@ -201,6 +201,6 @@ function formation(count, team) {
 }
 
 module.exports = {
-  FIELD, PUCK_R, BALL_R, MAX_TRAVEL, POST_R,
+  FIELD, PUCK_R, BALL_R, MAX_TRAVEL, POST_R, PUCK_DECEL,
   simulate, formation, launchSpeed, stoppingDistance
 };

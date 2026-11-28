@@ -508,10 +508,70 @@ button, input, textarea { font: inherit; }
 /* phone */
 .phone .sc-phone-screen { justify-content: flex-start; gap: 0.7rem; }
 .sc-phone-line { text-align: center; font-size: 1.15rem; font-weight: 800; min-height: 1.5em; }
-.sc-phone-pitch { display: flex; justify-content: center; }
-.sc-phone-pitch .sc-pitch { width: auto; height: min(60dvh, calc((min(100vw, 34rem) - 2.2rem) * 1100 / 648)); box-shadow: var(--shadow); }
+/* The pitch takes all the room left between the header and the buttons. */
+.phone:has(.sc-phone-screen) { padding: 0.5rem 0.6rem 0.7rem; }
+.phone:has(.sc-phone-screen) .phone-top { margin-bottom: 0.3rem; min-height: 2.2rem; }
+.phone .sc-phone-screen { gap: 0.5rem; }
+.sc-phone-pitch { flex: 1 1 0; min-height: 12rem; display: flex; justify-content: center; align-items: center; overflow: hidden; }
+.sc-phone-pitch .sc-pitch { width: 0; height: 0; box-shadow: var(--shadow); } /* sized by play.js to fit the box */
 .sc-controls { display: grid; grid-template-columns: 1fr 1.6fr; gap: 0.6rem; }
 .sc-controls .btn { padding: 0.8em 0.6em; }
 .sc-controls .btn[hidden] { display: none; }
 .sc-controls:has(#sc-stay[hidden]) { grid-template-columns: 1fr; }
 .sc-mini-score { font-weight: 900; font-size: 1.2rem; font-variant-numeric: tabular-nums; }
+
+/* ---------------- Mini Golf ---------------- */
+.gf-logo { color: #f9f871; text-shadow: 0 6px 0 #2f8f4e, 0 12px 24px rgba(0, 0, 0, 0.35); }
+.logo.small.gf-logo { text-shadow: 0 3px 0 #2f8f4e; }
+.gf-hole-title { font-size: 1.4em; }
+.gf-hole-title b { color: var(--accent); }
+
+.gf-course { --ar: 1.625; display: block; width: min(100%, calc((100dvh - 13em) * var(--ar))); border-radius: 18px; touch-action: none; }
+
+.host .screen.gf-screen { justify-content: flex-start; }
+.gf-stage { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) minmax(14em, 20em); gap: 2vw; align-items: start; }
+.gf-main { display: flex; flex-direction: column; align-items: center; gap: 1.2vh; }
+.gf-course-wrap { position: relative; width: 100%; display: flex; justify-content: center; }
+.gf-course-wrap .gf-course { box-shadow: var(--shadow); }
+.gf-overlay {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.2vh;
+  background: rgba(27, 15, 59, 0.78); border-radius: 18px; padding: 1.5em; text-align: center; overflow: auto;
+}
+.gf-overlay .headline { font-size: 2.6em; }
+.gf-line { font-size: 1.4em; font-weight: 800; display: flex; align-items: center; gap: 0.6em; min-height: 1.8em; }
+.gf-line .chip, .gf-note .chip { font-size: 1em; padding: 0.05em 0.5em; vertical-align: middle; margin: 0 0.1em; }
+.gf-note { font-size: 1.15em; color: var(--muted); display: flex; flex-direction: column; gap: 0.3em; }
+
+.gf-side { text-align: left; }
+.gf-board { display: flex; flex-direction: column; gap: 0.3em; }
+.gf-board-head, .gf-board-row { display: grid; grid-template-columns: minmax(0, 1fr) 5.2em 3.4em; gap: 0.5em; align-items: center; }
+.gf-board-head { font-size: 0.8em; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 800; padding: 0 0.7em; }
+.gf-board-row { padding: 0.45em 0.7em; border-radius: 12px; background: rgba(255,255,255,0.08); font-weight: 800; font-variant-numeric: tabular-nums; }
+.gf-board-row.current { background: rgba(255, 182, 39, 0.3); outline: 2px solid var(--accent); }
+.gf-board-row.done { opacity: 0.7; }
+.gf-board-row.off { opacity: 0.4; }
+.gf-board-name { display: flex; align-items: center; gap: 0.45em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.gf-dot { flex: none; width: 0.8em; height: 0.8em; border-radius: 50%; background: var(--c); display: inline-block; }
+
+.gf-card { border-collapse: separate; border-spacing: 0.25em; font-weight: 800; font-variant-numeric: tabular-nums; font-size: 1.15em; }
+.gf-card th { color: var(--muted); font-size: 0.85em; padding: 0.2em 0.5em; }
+.gf-card tr.par th { font-weight: 700; }
+.gf-card td { background: rgba(255,255,255,0.1); border-radius: 0.4em; padding: 0.3em 0.6em; min-width: 2.2em; text-align: center; }
+.gf-card td.name { text-align: left; display: flex; align-items: center; gap: 0.45em; white-space: nowrap; }
+.gf-card td.total { background: var(--card); color: var(--card-ink); }
+.gf-card .now { outline: 2px solid var(--accent); }
+.gf-card td.under { background: rgba(61, 220, 151, 0.35); }
+.gf-card td.ace { background: var(--accent); color: var(--card-ink); }
+.gf-card td.over { background: rgba(255, 93, 115, 0.25); }
+.gf-card tr.off { opacity: 0.5; }
+
+@media (max-width: 900px) { .gf-stage { grid-template-columns: 1fr; } }
+
+/* phone */
+.phone .gf-phone-screen { justify-content: flex-start; gap: 0.7rem; }
+.gf-phone-hole { font-weight: 800; color: var(--muted); }
+.gf-phone-line { text-align: center; font-size: 1.15rem; font-weight: 800; min-height: 1.5em; }
+.gf-phone-course { display: flex; justify-content: center; }
+.gf-phone-course .gf-course { width: auto; height: min(62dvh, calc((min(100vw, 34rem) - 2.2rem) / var(--ar))); box-shadow: var(--shadow); }
+.phone p.small { font-size: 0.95rem; }
+#sc-wait { font-size: 0.95rem; }

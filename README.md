@@ -6,6 +6,7 @@ Phone-controlled party games for 2–12 players. One screen (TV or laptop) hosts
 - **Undercover**: everyone shares a secret word except one player. Give clues, then find the odd one out.
 - **Sketchy**: one player draws a secret word on their phone, live on the big screen, while everyone else races to guess it.
 - **Turn-Based Soccer**: two teams of pucks and a ball. Everyone aims on their phone, then all the moves play out at once.
+- **Mini Golf**: five holes with walls, bumpers and sand. Take turns putting from your phone, and knock other balls around.
 
 ## Zinger!
 
@@ -51,6 +52,17 @@ Words are in `server/games/sketchy/words.js`.
 4. **Goal:** when the ball crosses the goal line. The last player to touch it gets the credit, and own goals count for the other team. Everyone resets to kickoff positions. First team to the target wins.
 
 The physics is in `server/games/soccer/physics.js`. It runs on the server and is deterministic, and the TV and phones replay the recorded frames.
+
+## Mini Golf
+
+1. Open **Mini Golf** from the menu (or `/golf/host`). 1–12 players. Five holes, par 15: Easy Street, Dogleg, Pinball, Sand Trap and Zig-Zag.
+2. **Turn order:** on each hole everyone tees off first. Hole 1 is in random order; after that, the best score on the last hole goes first. Then **whoever is furthest from the cup** plays next.
+3. **Your shot:** drag on your phone towards where you want to hit. The arrow shows direction and power, and a dotted guide line shows the path up to the first bounce and a little beyond. Tap **Putt!**. Everyone watches you line up live on the TV.
+4. Balls bounce off walls, blocks, bumpers and **each other**. Knocking someone's ball into the cup counts as holed for them. Sand slows the ball a lot. A putt that's too fast skips over the cup.
+5. **Limits:** after 6 strokes you pick up and score 7. Taking longer than 30 seconds costs a penalty stroke. If the player whose turn it is has disconnected, they get 10 seconds to come back before their ball is picked up for that hole.
+6. A scorecard appears after every hole, and the lowest total after hole 5 wins.
+
+Courses are in `server/games/golf/courses.js` (polygons on a 1000 × 600 grid) and the physics is in `server/games/golf/physics.js`.
 
 ## All games
 
@@ -130,11 +142,13 @@ server/games/zinger/         Zinger rules (lobby → intro → answering → vot
 server/games/undercover/     Undercover rules (lobby → reveal → clues → voting → voteResult → … → end) + word pairs
 server/games/sketchy/        Sketchy rules (lobby → choosing → drawing → turnEnd → … → end), stroke relay + words
 server/games/soccer/         Turn-Based Soccer rules (lobby → kickoff → planning ⇄ playing → goal → … → end) + puck physics
+server/games/golf/           Mini Golf rules (lobby → holeIntro → aiming ⇄ rolling → holeEnd → … → end), courses + ball physics
 public/index.html            Games menu (games are listed in public/js/menu.js)
-public/zinger/, undercover/, sketchy/, soccer/
+public/zinger/, undercover/, sketchy/, soccer/, golf/
                              Each game's landing page, host screen and phone controller (plain JS, no build step);
                              sketchy/canvas.js renders strokes and captures touch drawing;
-                             soccer/pitch.js draws the pitch (landscape on TV, rotated on phones) and plays replays
+                             soccer/pitch.js draws the pitch (landscape on TV, rotated on phones) and plays replays;
+                             golf/course.js draws each hole zoomed to fit, the aim guide line, and shot replays
 public/css, js/              Styles and DOM helpers shared by every game
 test/                        Unit + end-to-end tests that play full games with simulated players
 

@@ -1,0 +1,32 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      # Optional: force the URL encoded in the join QR code (e.g. https://games.example.com)
+      - PUBLIC_URL=${PUBLIC_URL:-}
+    expose:
+      - "3000"
+
+  # Caddy terminates HTTPS (automatic Let's Encrypt certs) and proxies HTTP + WebSockets to the app.
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      - DOMAIN=${DOMAIN:-:80}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

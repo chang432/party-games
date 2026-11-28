@@ -1,0 +1,6 @@
+# DOMAIN comes from .env (written by the deploy workflow).
+# Unset/empty → docker-compose passes ":80", i.e. plain HTTP on the server's IP.
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:3000
+}

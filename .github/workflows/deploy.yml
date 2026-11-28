@@ -1,0 +1,81 @@
+name: Test & deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  deploy:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      APP_DIR: ${{ vars.APP_DIR || 'zinger' }}
+      SSH_PORT: ${{ secrets.VPS_PORT || '22' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up SSH
+        run: |
+          install -m 700 -d ~/.ssh
+          echo "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          if [ -n "${{ secrets.VPS_KNOWN_HOSTS }}" ]; then
+            echo "${{ secrets.VPS_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          else
+            ssh-keyscan -p "$SSH_PORT" -H "${{ secrets.VPS_HOST }}" > ~/.ssh/known_hosts
+          fi
+          cat >> ~/.ssh/config <<CONF
+          Host vps
+            HostName ${{ secrets.VPS_HOST }}
+            User ${{ secrets.VPS_USER }}
+            Port $SSH_PORT
+            IdentityFile ~/.ssh/id_deploy
+            IdentitiesOnly yes
+          CONF
+
+      - name: Write .env
+        run: |
+          {
+            echo "DOMAIN=${{ vars.DOMAIN }}"
+            echo "PUBLIC_URL=${{ vars.PUBLIC_URL }}"
+          } > .env
+
+      - name: Upload files
+        run: |
+          ssh vps "mkdir -p '$APP_DIR'"
+          rsync -az --delete \
+            --exclude '.git' --exclude 'node_modules' --exclude '.vite' \
+            ./ "vps:$APP_DIR/"
+
+      - name: Build & restart
+        run: |
+          ssh vps "cd '$APP_DIR' && docker compose up -d --build --remove-orphans && docker image prune -f"
+
+      - name: Health check
+        run: |
+          for i in $(seq 1 20); do
+            if ssh vps "cd '$APP_DIR' && docker compose exec -T app wget -qO- http://127.0.0.1:3000/healthz"; then
+              echo; echo "Healthy"; exit 0
+            fi
+            sleep 3
+          done
+          echo "App did not become healthy"; ssh vps "cd '$APP_DIR' && docker compose logs --tail 80 app"; exit 1

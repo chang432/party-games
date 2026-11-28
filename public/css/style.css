@@ -575,3 +575,41 @@ button, input, textarea { font: inherit; }
 .gf-phone-course .gf-course { width: auto; height: min(62dvh, calc((min(100vw, 34rem) - 2.2rem) / var(--ar))); box-shadow: var(--shadow); }
 .phone p.small { font-size: 0.95rem; }
 #sc-wait { font-size: 0.95rem; }
+
+/* ---------------- Beer Pong ---------------- */
+.pg-logo { color: #fffdf5; text-shadow: 0 6px 0 #ff5d73, 0 12px 24px rgba(0, 0, 0, 0.35); }
+.logo.small.pg-logo { text-shadow: 0 3px 0 #ff5d73; }
+.pg-scene { display: block; width: 100%; border-radius: 18px; touch-action: none; }
+
+.host .screen.pg-screen { justify-content: flex-start; gap: 1.2vh; }
+.pg-stage { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 1.2vh; }
+.pg-scene-wrap { position: relative; width: min(100%, calc((100dvh - 15em) * 1000 / 600)); border-radius: 18px; box-shadow: var(--shadow); }
+.pg-overlay {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.2vh;
+  background: rgba(27, 15, 59, 0.75); border-radius: 18px; text-align: center; padding: 1em;
+}
+.pg-overlay.light { background: rgba(27, 15, 59, 0.45); }
+.pg-count { font-size: 7em; font-weight: 900; color: var(--accent); line-height: 1; }
+.pg-under { width: min(100%, calc((100dvh - 15em) * 1000 / 600)); display: grid; grid-template-columns: 1fr auto 1fr; gap: 1.5em; align-items: start; }
+.pg-clock { display: flex; justify-content: center; }
+.host .pg-timer { font-size: 2.4em; }
+.pg-roster { display: flex; flex-wrap: wrap; gap: 0.4em; }
+.pg-roster:last-child { justify-content: flex-end; }
+.pg-roster-row { display: flex; gap: 0.5em; align-items: center; padding: 0.3em 0.7em; border-radius: 999px; background: var(--c); color: var(--card-ink); font-weight: 800; }
+.pg-roster-row.off { opacity: 0.45; }
+.pg-roster-makes { font-variant-numeric: tabular-nums; opacity: 0.75; font-size: 0.9em; }
+
+/* phone */
+.phone .pg-phone-screen { justify-content: flex-start; gap: 0.6rem; }
+.phone:has(.pg-phone-screen) { padding: 0.5rem 0.6rem 0.8rem; }
+.phone:has(.pg-phone-screen) .phone-top { margin-bottom: 0.3rem; min-height: 2.2rem; }
+.pg-wind { text-align: center; font-weight: 900; font-size: 1.25rem; padding: 0.45rem; border-radius: 14px; background: rgba(255,255,255,0.1); }
+.pg-wind.tail { background: rgba(61, 220, 151, 0.25); }
+.pg-wind.head { background: rgba(255, 93, 115, 0.25); }
+.pg-pad { position: relative; flex: 1; min-height: 16rem; display: flex; flex-direction: column; touch-action: none; user-select: none; -webkit-user-select: none; }
+.pg-pad .pg-scene { box-shadow: var(--shadow); }
+.pg-pad-hint { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--muted); font-weight: 800; border: 3px dashed rgba(255,255,255,0.15); border-radius: 18px; margin-top: 0.6rem; min-height: 5rem; }
+.pg-pull { position: absolute; display: none; height: 6px; margin-top: -3px; background: linear-gradient(90deg, rgba(255,255,255,0.2), var(--accent)); border-radius: 3px; transform-origin: 0 50%; pointer-events: none; }
+.pg-flash { position: absolute; top: 40%; left: 50%; transform: translate(-50%, -50%); background: var(--hot); color: #fff; font-weight: 900; padding: 0.5rem 1rem; border-radius: 12px; pointer-events: none; }
+.pg-phone-count { position: absolute; top: 0; left: 0; right: 0; aspect-ratio: 580 / 450; display: flex; align-items: center; justify-content: center; font-size: 5rem; font-weight: 900; color: var(--accent); background: rgba(27,15,59,0.55); border-radius: 18px; pointer-events: none; }
+.pg-status { text-align: center; font-weight: 800; font-size: 1.1rem; min-height: 1.4em; }

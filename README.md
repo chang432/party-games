@@ -7,6 +7,7 @@ Phone-controlled party games for 2–12 players. One screen (TV or laptop) hosts
 - **Sketchy**: one player draws a secret word on their phone, live on the big screen, while everyone else races to guess it.
 - **Turn-Based Soccer**: two teams of pucks and a ball. Everyone aims on their phone, then all the moves play out at once.
 - **Mini Golf**: five holes with walls, bumpers and sand. Take turns putting from your phone, and knock other balls around.
+- **Beer Pong**: Red vs Blue throw ping-pong balls at one waste basket against the clock, with new wind every throw.
 
 ## Zinger!
 
@@ -63,6 +64,16 @@ The physics is in `server/games/soccer/physics.js`. It runs on the server and is
 6. A scorecard appears after every hole, and the lowest total after hole 5 wins.
 
 Courses are in `server/games/golf/courses.js` (polygons on a 1000 × 600 grid) and the physics is in `server/games/golf/physics.js`.
+
+## Beer Pong
+
+1. Open **Beer Pong** from the menu (or `/pong/host`). Players join **Red** or **Blue** and can switch on their phone. The TV can shuffle teams and set the round length: **60, 90 or 120 seconds** (default 90). 2–12 players, at least one per team.
+2. After a 3-second countdown, **everyone on both teams throws at the same time**, as often as they like. Each player has one ball in the air at a time. Red throws from the left of the TV and Blue from the right, at a single waste basket in the middle.
+3. **Throwing:** on your phone, pull back anywhere and let go, like a slingshot. The direction sets the angle, and the pull length sets the power. A coloured arrow shows the throw before you release. Once your ball lands, its path stays on screen as a reference for the next throw.
+4. **Wind:** every player gets their own random wind, from a calm to a 10 tailwind or headwind, and it **changes after every throw**. Your phone shows it as text and as streaks drifting across the screen. A strong wind moves the ball by about a basket's width.
+5. **Scoring:** a ball can clip the rim and bounce out. Each ball in is 1 point for your team. When time runs out, balls already in the air still count. The team with the most points wins, and a tie is a tie.
+
+The throw physics is in `server/games/pong/physics.js`: gravity, wind strength, and the basket's size and position.
 
 ## All games
 
@@ -143,12 +154,14 @@ server/games/undercover/     Undercover rules (lobby → reveal → clues → vo
 server/games/sketchy/        Sketchy rules (lobby → choosing → drawing → turnEnd → … → end), stroke relay + words
 server/games/soccer/         Turn-Based Soccer rules (lobby → kickoff → planning ⇄ playing → goal → … → end) + puck physics
 server/games/golf/           Mini Golf rules (lobby → holeIntro → aiming ⇄ rolling → holeEnd → … → end), courses + ball physics
+server/games/pong/           Beer Pong rules (lobby → countdown → playing → buzzer → end) + throw physics
 public/index.html            Games menu (games are listed in public/js/menu.js)
-public/zinger/, undercover/, sketchy/, soccer/, golf/
+public/zinger/, undercover/, sketchy/, soccer/, golf/, pong/
                              Each game's landing page, host screen and phone controller (plain JS, no build step);
                              sketchy/canvas.js renders strokes and captures touch drawing;
                              soccer/pitch.js draws the pitch (landscape on TV, rotated on phones) and plays replays;
-                             golf/course.js draws each hole zoomed to fit, the aim guide line, and shot replays
+                             golf/course.js draws each hole zoomed to fit, the aim guide line, and shot replays;
+                             pong/scene.js draws the side-view room, flying balls, wind streaks and aim arrow
 public/css, js/              Styles and DOM helpers shared by every game
 test/                        Unit + end-to-end tests that play full games with simulated players
 

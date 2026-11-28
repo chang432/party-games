@@ -45,6 +45,15 @@
       length: '10–25 min',
       color: '#f9f871',
       emoji: '⛳'
+    },
+    {
+      slug: 'pong',
+      name: 'Beer Pong',
+      tagline: 'Red vs Blue, one waste basket, and a ticking clock. Pull back and throw on your phone, and read the wind, because it changes every throw.',
+      players: '2–12 players',
+      length: '2–5 min',
+      color: '#ff8fab',
+      emoji: '🏓'
     }
   ];
 

@@ -211,6 +211,9 @@ test('a goal scores for the team, resets to kickoff, and first to N wins', () =>
   assert.deepEqual(room.score, { L: 1, R: 0 });
   const gr = room.hostView().goalReplay;
   assert.ok(gr && gr.frames.length > 1 && gr.speed < 1, 'slow-mo goal replay');
+  assert.deepEqual(gr.frames, room.replay.frames, 'replays the whole goal turn');
+  assert.equal(gr.moves.length, 2, 'with the turn’s arrows for the countdown');
+  assert.ok(gr.delay > gr.celebrate, 'countdown between the celebration and the replay');
   assert.ok(gr.goalFrame > 0 && gr.goalFrame < gr.frames.length);
   assert.ok(room.remaining > gr.duration * 0.01, 'goal phase lasts through the replay');
   assert.equal(room.hostView().lastGoal.scorerId, a.id);

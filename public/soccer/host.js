@@ -121,17 +121,25 @@
       const credit = g.ownGoal && scorer ? ['Own goal by ', chip(scorer), ' — point to ', teamName(s, g.team)]
         : scorer ? [chip(scorer), ' scores for ', teamName(s, g.team)]
           : ['Point to ', teamName(s, g.team)];
-      // The celebration fades out when the slow-mo replay starts (timed off the server clock,
-      // so a re-render mid-goal doesn't restart it).
+      // GOAL! → 3, 2, 1 over the turn's opening arrows → slow-mo replay. Everything is timed off
+      // the server clock (negative animation delays), so a re-render mid-goal doesn't restart it.
       const r = s.goalReplay;
-      const until = r ? r.delay - r.elapsed : 0;
+      const at = (ms) => (r ? ms - r.elapsed : 0);
+      const tick = r ? (r.delay - r.celebrate) / 3 : 0;
       overlay = [
-        h('div', { class: 'sc-overlay goal', style: r ? { animation: `sc-fade-out 0.45s ease ${until}ms both` } : null },
+        h('div', { class: 'sc-overlay goal', style: r ? { animation: `sc-fade-out 0.45s ease ${at(r.celebrate)}ms both` } : null },
           h('div', { class: 'sc-goal-word', style: { color: s.teams[g.team].color }, text: 'GOAL!' }),
           h('p', { class: 'subline' }, credit),
           h('div', { class: 'sc-big-score' }, `${s.score.L} – ${s.score.R}`)),
-        r && h('div', { class: 'sc-replay-badge', style: { animation: `sc-fade-in 0.45s ease ${until}ms both` } },
-          h('span', { class: 'sc-rec' }), 'REPLAY', h('small', { text: 'slow-mo' }))
+        r && h('div', { class: 'sc-countdown', style: { animation: `sc-show ${r.delay - r.celebrate}ms linear ${at(r.celebrate)}ms` } },
+          h('div', { class: 'sc-countdown-label', text: '⏪ Slow-mo replay in' }),
+          [3, 2, 1].map((n, i) => h('div', {
+            class: 'sc-countdown-num',
+            text: n,
+            style: { animation: `sc-count ${tick}ms ease-out ${at(r.celebrate + i * tick)}ms both` }
+          }))),
+        r && h('div', { class: 'sc-replay-badge', style: { animation: `sc-fade-in 0.45s ease ${at(r.delay)}ms both` } },
+          h('span', { class: 'sc-rec' }), 'REPLAY', h('small', { text: r.speed < 1 ? `${Math.round(r.speed * 100) / 100}× slow-mo` : '' }))
       ];
       line = h('div', { class: 'sc-line' }, ...credit, h('span', { class: 'muted', text: `  ·  ${s.score.L} – ${s.score.R}` }));
     }

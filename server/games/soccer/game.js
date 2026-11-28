@@ -19,10 +19,11 @@ const GOAL_OPTIONS = [1, 3, 5];
 const DEFAULT_GOALS = 3;
 const KICKOFF_MS = 5000;
 const PLAN_MS = 30000;
-const GOAL_CELEBRATE_MS = 2200; // "GOAL!" on the TV before the slow-mo replay starts
+const GOAL_CELEBRATE_MS = 2200; // "GOAL!" on the TV before the replay countdown
+const REPLAY_COUNTDOWN_MS = 3000; // 3… 2… 1… over the turn's starting positions + arrows
 const GOAL_AFTER_MS = 1200; // hold after the replay ends
-const REPLAY_SPEED = 0.35; // slow-mo playback rate
-const REPLAY_LEAD_S = 2.5; // how much of the build-up before the goal the replay shows
+const REPLAY_SPEED = 0.35; // slow-mo playback rate…
+const REPLAY_MAX_MS = 16000; // …sped up just enough that a very long turn still fits in this
 const BOOST_EVERY = 5;
 const REPLAY_PAD_MS = 900;
 const REVEAL_MS = 1200; // TV shows everyone's arrows before the pucks move (matches Pitch.REVEAL_MS)
@@ -243,18 +244,21 @@ class Room extends BaseRoom {
     if (scorer && !ownGoal) { scorer.goals += 1; scorer.score += 1; }
     if (scorer && ownGoal) this.statsFor(scorer.id).ownGoals += 1;
     this.lastGoal = { team, scorerId, ownGoal, score: { ...this.score } };
-    // Slow-motion replay of the build-up to the goal (the TV plays it after the celebration).
-    const from = Math.max(0, result.goal.frame - Math.round(REPLAY_LEAD_S * result.fps));
-    const frames = this.replay.frames.slice(from);
-    const replayMs = ((frames.length - 1) / result.fps) * 1000 / REPLAY_SPEED;
+    // Slow-motion replay of the whole goal turn. The TV celebrates, counts down over the turn's
+    // starting positions and arrows, then plays it.
+    const turnMs = ((this.replay.frames.length - 1) / result.fps) * 1000;
+    const speed = Math.max(REPLAY_SPEED, turnMs / REPLAY_MAX_MS);
+    const replayMs = turnMs / speed;
     this.goalReplay = {
       id: uid(),
       fps: result.fps,
       ids: result.ids,
-      frames,
-      goalFrame: result.goal.frame - from,
-      speed: REPLAY_SPEED,
-      delay: GOAL_CELEBRATE_MS,
+      frames: this.replay.frames,
+      moves: this.replay.moves,
+      goalFrame: result.goal.frame,
+      speed,
+      celebrate: GOAL_CELEBRATE_MS,
+      delay: GOAL_CELEBRATE_MS + REPLAY_COUNTDOWN_MS,
       duration: replayMs,
       startedAt: Date.now()
     };
@@ -262,7 +266,7 @@ class Room extends BaseRoom {
     for (const p of result.pucks) this.pos.set(p.id, { x: p.x, y: p.y });
     this.ball = { ...result.ball };
     this.phase = 'goal';
-    this.setTimer(dur(GOAL_CELEBRATE_MS + replayMs + GOAL_AFTER_MS), () => {
+    this.setTimer(dur(this.goalReplay.delay + replayMs + GOAL_AFTER_MS), () => {
       this.goalReplay = null;
       if (this.score[team] >= this.settings.goals) return this.endGame(team);
       this.placeForKickoff();

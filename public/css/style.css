@@ -529,6 +529,24 @@ button, input, textarea { font: inherit; }
 /* goal replay */
 @keyframes sc-fade-out { to { opacity: 0; visibility: hidden; } }
 @keyframes sc-fade-in { from { opacity: 0; } to { opacity: 1; } }
+.sc-countdown {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: rgba(27, 15, 59, 0.35); border-radius: 18px; pointer-events: none;
+}
+.sc-countdown-label { position: absolute; top: 12%; font-weight: 900; font-size: 1.6em; letter-spacing: 0.04em; text-shadow: 0 3px 0 rgba(0, 0, 0, 0.35); }
+.sc-countdown-num {
+  position: absolute; font-size: 12em; font-weight: 900; line-height: 1; color: var(--ink);
+  text-shadow: 0 0.06em 0 #1b0f3b, 0 0 0.3em rgba(0, 0, 0, 0.4);
+}
+/* Visible only while the countdown runs (no fill-mode, so hidden before and after). */
+@keyframes sc-show { 0%, 100% { visibility: visible; } }
+.sc-countdown { visibility: hidden; }
+@keyframes sc-count {
+  0% { opacity: 0; transform: scale(1.6); }
+  15% { opacity: 1; transform: scale(1); }
+  80% { opacity: 1; transform: scale(0.95); }
+  100% { opacity: 0; transform: scale(0.7); }
+}
 .sc-pitch-wrap.replaying .sc-pitch { filter: saturate(0.75) contrast(1.08); }
 .sc-replay-badge {
   position: absolute; top: 0.6em; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 0.45em; pointer-events: none;

@@ -262,8 +262,15 @@
       const started = performance.now() - (replay.elapsed || 0);
       const index = new Map(replay.ids.map((id, i) => [id, i]));
       const boosted = new Set((replay.moves || []).filter((m) => m.boost && m.power > 0).map((m) => m.id));
+      // Where everything stood when the turn began (frame 0), for the arrow reveal.
+      const F0 = replay.frames[0];
+      const start = {
+        ...base,
+        ball: { x: F0[0], y: F0[1] },
+        pucks: base.pucks.map((p) => { const n = index.get(p.id); return n == null ? p : { ...p, x: F0[2 + n * 2], y: F0[3 + n * 2] }; })
+      };
       const arrows = (replay.moves || []).filter((m) => m.power > 0).map((m) => {
-        const p = base.pucks.find((q) => q.id === m.id);
+        const p = start.pucks.find((q) => q.id === m.id);
         return p && { x: p.x, y: p.y, angle: m.angle, power: m.power, boost: m.boost, color: teams[p.team].color, ghost: false, under: true };
       }).filter(Boolean);
       const last = replay.frames.length - 1;
@@ -271,16 +278,7 @@
         const t = performance.now() - started;
         if (t < revealMs) {
           const pulse = 0.6 + 0.4 * Math.sin(t / 120);
-          scene = { ...base, arrows: arrows.map((a) => ({ ...a, alpha: pulse })) };
-          if (!arrows.length) {
-            // Nothing to reveal (e.g. a goal replay waiting to start): hold the first frame.
-            const A = replay.frames[0];
-            scene = {
-              ...base,
-              ball: { x: A[0], y: A[1] },
-              pucks: base.pucks.map((p) => { const n = index.get(p.id); return n == null ? p : { ...p, x: A[2 + n * 2], y: A[3 + n * 2] }; })
-            };
-          }
+          scene = { ...start, arrows: arrows.map((a) => ({ ...a, alpha: pulse })) };
         } else {
           const f = Math.min(last, ((t - revealMs) / 1000) * replay.fps * speed);
           const i = Math.floor(f);

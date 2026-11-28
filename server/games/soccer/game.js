@@ -5,9 +5,13 @@
 // moves play out at once on the big screen. First team to N goals wins.
 //
 // lobby → kickoff → planning ⇄ playing → (goal → planning) … → end
+//
+// Every BOOST_EVERY turns each player's ⚡ boost charges: one move that goes BOOST× as far.
+// A goal is followed by a slow-motion replay of the build-up, and the end screen shows
+// per-player stats (distance run, hits dealt and taken, ball touches, …).
 
 const { BaseRoom, shuffle, uid, dur } = require('../../room');
-const { FIELD, PUCK_R, BALL_R, MAX_TRAVEL, simulate, formation } = require('./physics');
+const { FIELD, PUCK_R, BALL_R, MAX_TRAVEL, BOOST, simulate, formation } = require('./physics');
 
 const MIN_PLAYERS = 2;
 const MAX_PLAYERS = 12;
@@ -15,7 +19,11 @@ const GOAL_OPTIONS = [1, 3, 5];
 const DEFAULT_GOALS = 3;
 const KICKOFF_MS = 5000;
 const PLAN_MS = 30000;
-const GOAL_MS = 5000;
+const GOAL_CELEBRATE_MS = 2200; // "GOAL!" on the TV before the slow-mo replay starts
+const GOAL_AFTER_MS = 1200; // hold after the replay ends
+const REPLAY_SPEED = 0.35; // slow-mo playback rate
+const REPLAY_LEAD_S = 2.5; // how much of the build-up before the goal the replay shows
+const BOOST_EVERY = 5;
 const REPLAY_PAD_MS = 900;
 const REVEAL_MS = 1200; // TV shows everyone's arrows before the pucks move (matches Pitch.REVEAL_MS)
 const TEAMS = {
@@ -42,7 +50,20 @@ class Room extends BaseRoom {
     this.moves = new Map();
     this.replay = null;
     this.lastGoal = null;
+    this.goalReplay = null;
     this.winner = null;
+    this.stats = new Map();
+    this.boostUsed = new Map(); // player id → turn they last boosted (0 = never)
+  }
+
+  statsFor(id) {
+    if (!this.stats.has(id)) this.stats.set(id, { distance: 0, hits: 0, hitsTaken: 0, touches: 0, ownGoals: 0, boosts: 0 });
+    return this.stats.get(id);
+  }
+
+  /** Turns until this player's boost is ready (0 = ready now). */
+  boostIn(player) {
+    return Math.max(0, BOOST_EVERY - (this.turn - (this.boostUsed.get(player.id) || 0)));
   }
 
   teamCount(team) { return this.list.filter((p) => p.team === team).length; }
@@ -90,7 +111,7 @@ class Room extends BaseRoom {
     if (!this.prepareStart()) return false;
     this.clearTimer();
     this.resetGame();
-    for (const p of this.list) { p.score = 0; p.goals = 0; }
+    for (const p of this.list) { p.score = 0; p.goals = 0; this.statsFor(p.id); }
     this.placeForKickoff();
     this.phase = 'kickoff';
     this.setTimer(dur(KICKOFF_MS), () => this.beginPlanning());
@@ -132,7 +153,12 @@ class Room extends BaseRoom {
     const angle = Number(payload?.angle);
     const power = Number(payload?.power);
     if (!Number.isFinite(angle) || !Number.isFinite(power) || power < 0 || power > 1) return { ok: false, error: 'Bad move.' };
-    this.moves.set(player.id, { angle: Math.atan2(Math.sin(angle), Math.cos(angle)), power: Math.round(power * 1000) / 1000 });
+    // Boosting a "stay put" would just waste the charge, so it's ignored.
+    const boost = Boolean(payload?.boost) && power > 0;
+    if (boost && this.boostIn(player) > 0) return { ok: false, error: 'Your boost isn’t charged yet.' };
+    const move = { angle: Math.atan2(Math.sin(angle), Math.cos(angle)), power: Math.round(power * 1000) / 1000 };
+    if (boost) move.boost = true;
+    this.moves.set(player.id, move);
     if (!this.checkAllReady()) this.broadcast();
     return { ok: true };
   }
@@ -176,13 +202,22 @@ class Room extends BaseRoom {
       return { id: p.id, team: p.team, x: at.x, y: at.y, ...move };
     });
     const result = simulate(pucks, this.ball);
+    for (const p of pucks) {
+      const st = this.statsFor(p.id);
+      const got = result.stats[p.id];
+      st.distance += got.distance;
+      st.hits += got.hits;
+      st.hitsTaken += got.hitsTaken;
+      st.touches += got.touches;
+      if (p.boost) { st.boosts += 1; this.boostUsed.set(p.id, this.turn); }
+    }
     this.replay = {
       id: uid(),
       fps: result.fps,
       ids: result.ids,
       frames: result.frames,
       goalFrame: result.goal ? result.goal.frame : null,
-      moves: pucks.map((p) => ({ id: p.id, angle: p.angle, power: p.power })),
+      moves: pucks.map((p) => ({ id: p.id, angle: p.angle, power: p.power, boost: Boolean(p.boost) })),
       startedAt: Date.now()
     };
     this.replayResult = result;
@@ -206,12 +241,29 @@ class Room extends BaseRoom {
     this.score[team] += 1;
     const scorer = this.players.get(scorerId);
     if (scorer && !ownGoal) { scorer.goals += 1; scorer.score += 1; }
+    if (scorer && ownGoal) this.statsFor(scorer.id).ownGoals += 1;
     this.lastGoal = { team, scorerId, ownGoal, score: { ...this.score } };
+    // Slow-motion replay of the build-up to the goal (the TV plays it after the celebration).
+    const from = Math.max(0, result.goal.frame - Math.round(REPLAY_LEAD_S * result.fps));
+    const frames = this.replay.frames.slice(from);
+    const replayMs = ((frames.length - 1) / result.fps) * 1000 / REPLAY_SPEED;
+    this.goalReplay = {
+      id: uid(),
+      fps: result.fps,
+      ids: result.ids,
+      frames,
+      goalFrame: result.goal.frame - from,
+      speed: REPLAY_SPEED,
+      delay: GOAL_CELEBRATE_MS,
+      duration: replayMs,
+      startedAt: Date.now()
+    };
     // Freeze the final frame on the TV for the celebration.
     for (const p of result.pucks) this.pos.set(p.id, { x: p.x, y: p.y });
     this.ball = { ...result.ball };
     this.phase = 'goal';
-    this.setTimer(dur(GOAL_MS), () => {
+    this.setTimer(dur(GOAL_CELEBRATE_MS + replayMs + GOAL_AFTER_MS), () => {
+      this.goalReplay = null;
       if (this.score[team] >= this.settings.goals) return this.endGame(team);
       this.placeForKickoff();
       this.beginPlanning();
@@ -244,6 +296,10 @@ class Room extends BaseRoom {
     const replay = this.phase === 'playing' && this.replay
       ? { ...this.replay, elapsed: Date.now() - this.replay.startedAt, startedAt: undefined }
       : null;
+    const goalReplay = this.phase === 'goal' && this.goalReplay
+      ? { ...this.goalReplay, elapsed: Date.now() - this.goalReplay.startedAt, startedAt: undefined }
+      : null;
+    const showStats = this.phase === 'end';
     return {
       code: this.code,
       game: this.game,
@@ -255,20 +311,42 @@ class Room extends BaseRoom {
       goalOptions: GOAL_OPTIONS,
       canStart: this.canStart,
       teams: TEAMS,
-      field: { ...FIELD, puckR: PUCK_R, ballR: BALL_R, maxTravel: MAX_TRAVEL },
+      field: { ...FIELD, puckR: PUCK_R, ballR: BALL_R, maxTravel: MAX_TRAVEL, boost: BOOST },
+      boostEvery: BOOST_EVERY,
       score: this.score,
       turn: this.turn,
       players: this.playersView().map((p) => {
         const full = this.players.get(p.id);
-        return { ...p, team: full.team, goals: full.goals || 0, ready: this.phase === 'planning' && this.moves.has(p.id) };
+        return {
+          ...p,
+          team: full.team,
+          goals: full.goals || 0,
+          ready: this.phase === 'planning' && this.moves.has(p.id),
+          boostIn: this.boostIn(full),
+          stats: showStats ? this.statsView(p.id) : undefined
+        };
       }),
       pucks: onPitch
         ? this.list.filter((p) => this.pos.has(p.id)).map((p) => ({ id: p.id, team: p.team, ...this.pos.get(p.id) }))
         : [],
       ball: this.ball,
       replay,
+      goalReplay,
       lastGoal: this.phase === 'goal' || this.phase === 'end' ? this.lastGoal : null,
       winner: this.winner
+    };
+  }
+
+  /** Stats for the end screen, rounded for display. Distance is in field units (10 = 1 m). */
+  statsView(id) {
+    const st = this.statsFor(id);
+    return {
+      distance: Math.round(st.distance),
+      hits: st.hits,
+      hitsTaken: st.hitsTaken,
+      touches: st.touches,
+      ownGoals: st.ownGoals,
+      boosts: st.boosts
     };
   }
 
@@ -279,7 +357,11 @@ class Room extends BaseRoom {
   playerView(p) {
     const v = this.baseView();
     v.role = 'player';
-    v.me = { id: p.id, name: p.name, color: p.color, score: p.score, goals: p.goals || 0, team: p.team, vip: this.vip === p };
+    v.me = {
+      id: p.id, name: p.name, color: p.color, score: p.score, goals: p.goals || 0, team: p.team, vip: this.vip === p,
+      boostIn: this.boostIn(p),
+      stats: this.phase === 'end' ? this.statsView(p.id) : undefined
+    };
     v.myMove = this.phase === 'planning' ? this.moves.get(p.id) || null : null;
     // Teammates can see each other's planned moves (but not the other team's).
     v.teamMoves = this.phase === 'planning'
@@ -289,4 +371,4 @@ class Room extends BaseRoom {
   }
 }
 
-module.exports = { Room, MIN_PLAYERS, MAX_PLAYERS, TEAMS, GOAL_OPTIONS };
+module.exports = { Room, MIN_PLAYERS, MAX_PLAYERS, TEAMS, GOAL_OPTIONS, BOOST_EVERY };

@@ -308,3 +308,28 @@ test('sockets: start, move, jump, shoot and snapshots over the wire', async () =
   io.close();
   server.close();
 });
+
+test('one gobble a third of the way through reveals the turkeys still alive, once', async () => {
+  const { room, sent } = setup(['a', 'b', 'c', 'd']);
+  room.updateSettings({ duration: 60 }); // 600 ms at test speed → gobble at ~200 ms
+  assert.ok(room.start());
+  room.clearTimer();
+  room.beginHunt();
+  const [t1, t2] = room.aliveTurkeys;
+  const v = room.hostView();
+  assert.ok(v.gobbleIn > 150 && v.gobbleIn <= 200, `gobble due a third of the way in (${v.gobbleIn})`);
+  room.turkeyState(t2).alive = false; // one already bagged
+  sent.length = 0;
+  await wait(260);
+  const gobbles = sent.filter((m) => m.event === 'gobble');
+  const toHost = gobbles.find((m) => m.sid === 'host');
+  assert.ok(toHost, 'the TV hears it');
+  assert.deepEqual(toHost.payload.spots.map((s) => s.id), [t1.id], 'only turkeys still alive');
+  assert.equal(toHost.payload.spots[0].x, +t1.x.toFixed(2));
+  assert.ok(gobbles.length >= 4, 'every phone hears it too');
+  assert.equal(room.hostView().gobbleIn, null, 'done');
+  sent.length = 0;
+  await wait(250);
+  assert.equal(sent.filter((m) => m.event === 'gobble').length, 0, 'only once');
+  room.destroy();
+});

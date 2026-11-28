@@ -1,5 +1,7 @@
 'use strict';
 
+const crypto = require('crypto');
+const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const express = require('express');
@@ -20,6 +22,21 @@ const GAMES = {
 const DEFAULT_GAME = 'zinger'; // older Zinger pages create rooms without naming a game
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
+
+/** A fingerprint of the client files. Pages reload themselves when it changes (after a deploy or
+    restart with new code) so phones never keep running stale JavaScript. */
+function clientVersion(dir = PUBLIC_DIR) {
+  const hash = crypto.createHash('sha1');
+  const walk = (d) => {
+    for (const entry of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = path.join(d, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else hash.update(path.relative(dir, full)).update(fs.readFileSync(full));
+    }
+  };
+  walk(dir);
+  return hash.digest('hex').slice(0, 12);
+}
 const MAX_ROOMS = Number(process.env.MAX_ROOMS) || 500;
 const ROOM_IDLE_MS = 3 * 60 * 60 * 1000; // any room untouched for 3h
 const ROOM_ABANDONED_MS = 15 * 60 * 1000; // nobody connected for 15 min
@@ -89,7 +106,9 @@ function createServer() {
 
   // ---------- sockets ----------
 
+  const version = clientVersion();
   io.on('connection', (socket) => {
+    socket.emit('version', version);
     const reply = (cb, payload) => typeof cb === 'function' && cb(payload);
     const roomOf = () => rooms.get(socket.data.code);
     const playerOf = () => roomOf()?.players.get(socket.data.playerId);

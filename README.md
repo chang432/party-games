@@ -51,7 +51,9 @@ Words are in `server/games/sketchy/words.js`.
 1. Open **Turn-Based Soccer** from the menu (or `/soccer/host`). Players join **Red** or **Blue** (new players go to the smaller team) and can switch on their phone. The TV can **shuffle teams** and pick **first to 1, 3 or 5** goals (default 3). 2–12 players, at least one per team.
 2. **Each turn (30 s):** your phone shows the pitch turned so your team always attacks **up the screen**. Drag anywhere to aim: the arrow is your direction, its length is your power, and the dashed circle is where you'll stop if nothing's in the way. Tap **Lock in move** (or **Stay put**). You can see your teammates' planned arrows, but not the other team's.
 3. When everyone connected has locked in (or time runs out, in which case you stay put), the TV flashes everyone's arrows and then plays all the moves at once. Pucks bounce off each other, the walls and the posts. The ball is lighter and rolls further.
-4. **Goal:** when the ball crosses the goal line. The last player to touch it gets the credit, and own goals count for the other team. Everyone resets to kickoff positions. First team to the target wins.
+   **⚡ Boost:** every 5 turns your boost charges. Tap **⚡ Boost** before locking in, and that move goes 2.2× as far (and hits that much harder). The TV shows a ⚡ on every puck with a charged boost, and boosted arrows glow gold.
+4. **Goal:** when the ball crosses the goal line. The last player to touch it gets the credit, and own goals count for the other team. After the celebration, the TV shows a **slow-motion replay** of the build-up with a ball trail. Then everyone resets to kickoff positions. First team to the target wins.
+5. **Full time:** the TV shows awards (Golden Boot, Marathon Runner, Bulldozer, Ball Magnet, Punching Bag, Wrong Way) and a stats table for each player: goals, ball touches, hits dealt, hits taken, distance run and boosts used. Each phone shows that player's own stats and awards.
 
 The physics is in `server/games/soccer/physics.js`. It runs on the server and is deterministic, and the TV and phones replay the recorded frames.
 
@@ -84,13 +86,13 @@ The throw physics is in `server/games/pong/physics.js`: gravity, wind strength, 
    - Hold anywhere on the **left half** of the screen for a movement stick, and drag on the **right half** to look around.
    - Pilgrims get a 🔥 **fire** button. Turkeys get 🦘 **jump** and 💨 **boost** buttons.
    - Keyboard: WASD or the arrow keys to move, Q/E or ←/→ to turn. Space fires (pilgrims) or jumps (turkeys), and Shift boosts.
-   - It's best with the phone sideways. In portrait, the view sits on top and the controls go underneath.
+   - It's played in **portrait**: the view sits on top and the controls go underneath. A phone held sideways shows a "turn your phone upright" screen. If the screen gets zoomed in by accident, the **⟲ Reset view** button at the bottom snaps it back.
 4. **Turkeys** move almost **twice as fast** as pilgrims and get a **3-second head start** while the pilgrims are held in place. Each turkey has 3 hearts, and after each hit it's briefly untouchable.
    - **Jump** (0.7 s in the air, 1.4 s cooldown): blunderbuss shots pass underneath a turkey in the air. Other players see it hop.
    - **Boost** (3 per turkey per round): 1.8× faster for 2 seconds.
 5. **Pilgrims** must bag **every** turkey with 3 hits each. The blunderbuss takes **3 seconds to reload**, and the fire button fills up as it reloads. Shots are instant, stop at walls, and allow a little for lag. Turkeys win if **any** of them survives the clock.
    - Points: the shooter who bags a turkey gets 2, and every pilgrim gets 1 if the pilgrims win. If the turkeys win, a surviving turkey gets 3 and a bagged one gets 1.
-6. **Turkeys' locations are never revealed.** The TV shows a top-down map of the **pilgrims only**. Shots show only as a flash at the shooter, never a line towards a target. The sidebar shows each turkey's hearts and boosts, plus a feed ("ROBO hit a turkey!", "A turkey is boosting!"). Pilgrims' minimaps show the other pilgrims, and turkeys' minimaps show their flockmate, but nobody's map shows the other side.
+6. **Turkeys stay hidden, with one exception.** A third of the way through the round, every turkey still alive **gobbles once**. Turkeys get a 3-second warning first. For a few seconds the TV shows rings where they were, and the pilgrims' minimaps flash those spots. Otherwise the TV shows a top-down map of the **pilgrims only**. Shots show only as a flash at the shooter, never a line towards a target. The sidebar shows each turkey's hearts and boosts, plus a feed ("ROBO hit a turkey!", "A turkey is boosting!"). Pilgrims' minimaps show the other pilgrims, and turkeys' minimaps show their flockmate, but nobody's map shows the other side.
 
 The map and movement rules live in `public/turkey/world.js`, which both the phones and the server load. Phones move themselves smoothly, and the server checks every move against speed limits and walls and decides every shot, including whether a turkey was in the air. Speeds, reload time, jump timing, boosts and the turkeys' health are set in `RULES`. The map is the `MAP` grid, where `#` is a stone wall, `W` a barn, `S` a field stone, `H` a hay bale, `T` a tree and `.` open ground.
 

@@ -21,6 +21,7 @@
   let aim = null; // { angle, power } being set on this phone
   let aimTurn = -1;
   let locked = false;
+  let boostOn = false; // ⚡ armed for this turn's move
   let playingId = null;
 
   socket.on('connect', () => {
@@ -145,11 +146,11 @@
     const team = s.teams[s.me.team];
     for (const m of s.teamMoves) {
       const p = pucks.find((q) => q.id === m.id);
-      if (p && m.power > 0) arrows.push({ x: p.x, y: p.y, angle: m.angle, power: m.power, color: team.color, dashed: true, ghost: true, alpha: 0.85 });
+      if (p && m.power > 0) arrows.push({ x: p.x, y: p.y, angle: m.angle, power: m.power, boost: m.boost, color: team.color, dashed: true, ghost: true, alpha: 0.85 });
     }
     const me = pucks.find((p) => p.id === s.me.id);
     if (me) me.active = !locked;
-    if (me && aim && aim.power > 0) arrows.push({ x: me.x, y: me.y, angle: aim.angle, power: aim.power, color: '#fff8ec', mine: true, ghost: true });
+    if (me && aim && aim.power > 0) arrows.push({ x: me.x, y: me.y, angle: aim.angle, power: aim.power, boost: boostOn, color: '#fff8ec', mine: true, ghost: true });
     return { pucks, ball: s.ball, arrows };
   }
   const drawPlanning = () => { if (state?.phase === 'planning') pitch.show(planningScene(state)); };
@@ -158,7 +159,14 @@
     const s = state;
     const power = $('#sc-power');
     if (!power || !s) return;
-    power.textContent = !aim ? 'Drag on the pitch to aim' : aim.power === 0 ? 'Staying put' : `Power ${Math.round(aim.power * 100)}%`;
+    power.textContent = !aim ? 'Drag on the pitch to aim' : aim.power === 0 ? 'Staying put'
+      : `Power ${Math.round(aim.power * 100)}%${boostOn ? ` ⚡×${s.field.boost}` : ''}`;
+    const boost = $('#sc-boost');
+    const wait = s.me.boostIn;
+    boost.disabled = wait > 0;
+    boost.classList.toggle('on', boostOn);
+    boost.textContent = wait > 0 ? `⚡ Boost charging · ready in ${wait} turn${wait === 1 ? '' : 's'}`
+      : boostOn ? `⚡ BOOST ON — ${s.field.boost}× distance (tap to cancel)` : '⚡ Boost ready! Tap to go super far';
     const lock = $('#sc-lock');
     lock.disabled = !aim || locked;
     lock.textContent = locked ? 'Locked in ✓' : 'Lock in move';
@@ -170,10 +178,20 @@
       : 'Dashed circle = where you’ll stop if nothing’s in the way.';
   }
 
+  function toggleBoost() {
+    if (state?.me.boostIn > 0) return;
+    boostOn = !boostOn;
+    if (locked) { locked = false; socket.emit('player:unmove'); }
+    drawPlanning();
+    updateControls();
+  }
+
   function lockIn(move) {
     aim = move;
     locked = true;
-    socket.emit('player:move', move, (res) => {
+    const boost = boostOn && move.power > 0;
+    if (move.power === 0) boostOn = false; // staying put never spends the boost
+    socket.emit('player:move', { angle: move.angle, power: move.power, boost }, (res) => {
       if (!res?.ok) { locked = false; updateControls(); }
     });
     drawPlanning();
@@ -248,6 +266,7 @@
       h('div', { class: 'sc-phone-line' }, `Turn ${s.turn} · `, h('span', { id: 'sc-power' })),
       pitchBox(),
       h('div', { class: 'sc-controls' },
+        h('button', { id: 'sc-boost', class: 'btn ghost sc-boost', onclick: toggleBoost }),
         h('button', { id: 'sc-stay', class: 'btn ghost', text: 'Stay put', onclick: () => lockIn({ angle: 0, power: 0 }) }),
         h('button', { id: 'sc-lock', class: 'btn', text: 'Lock in move', onclick: () => aim && lockIn(aim) })),
       h('p', { id: 'sc-wait', class: 'center muted' })
@@ -270,8 +289,24 @@
       h('div', { class: 'big-emoji', text: ours ? '🎉' : '😩' }),
       h('h2', { class: 'center', style: { color: s.teams[g.team].color }, text: 'GOAL!' }),
       h('p', { class: 'center', text: mine && g.ownGoal ? 'Oops — own goal!' : mine ? 'You scored!' : scorer ? `${g.ownGoal ? 'Own goal by' : 'Scored by'} ${scorer.name}` : '' }),
-      h('div', { class: 'sc-big-score center' }, `${s.score.L} – ${s.score.R}`)
+      h('div', { class: 'sc-big-score center' }, `${s.score.L} – ${s.score.R}`),
+      h('p', { class: 'center muted', text: '⏪ Slow-mo replay on the big screen!' })
     );
+  }
+
+  function myStats(s) {
+    const me = s.me;
+    if (!me.stats) return null;
+    const mine = Pitch.awards(s.players).filter((a) => a.winners.some((p) => p.id === s.me.id));
+    return [
+      mine.length > 0 && h('div', { class: 'sc-my-awards' }, mine.map((a) => h('span', { class: 'sc-my-award', text: `${a.icon} ${a.title}` }))),
+      h('div', { class: 'sc-my-stats' }, Pitch.STATS.map((st) => {
+        const v = st.get(me);
+        return h('div', { class: 'sc-my-stat' },
+          h('div', { class: 'sc-my-stat-val', text: st.fmt ? st.fmt(v) : v }),
+          h('div', { class: 'sc-my-stat-label', text: `${st.icon} ${st.label}` }));
+      }))
+    ];
   }
 
   function endScreen(s) {
@@ -280,7 +315,7 @@
       h('div', { class: 'big-emoji', text: won ? '🏆' : '🥈' }),
       h('h2', { class: 'center', text: won ? 'Your team wins!' : `${s.teams[s.winner].name} wins` }),
       h('div', { class: 'sc-big-score center' }, `${s.score.L} – ${s.score.R}`),
-      h('p', { class: 'center muted', text: s.me.goals ? `You scored ${s.me.goals} goal${s.me.goals === 1 ? '' : 's'}.` : 'No goals for you this time.' }),
+      myStats(s),
       s.me.vip && h('button', { class: 'btn block', text: 'Play again', onclick: () => socket.emit('game:again') }),
       !s.me.vip && h('p', { class: 'center muted', text: 'The ★ player can start another game.' }),
       h('button', { class: 'btn ghost block', text: 'Leave room', onclick: leave })
@@ -306,8 +341,9 @@
         build = () => kickoffScreen(s);
         break;
       case 'planning':
-        if (aimTurn !== s.turn) { aimTurn = s.turn; aim = s.myMove; locked = Boolean(s.myMove); }
-        if (s.myMove && !locked) { locked = true; aim = s.myMove; }
+        if (aimTurn !== s.turn) { aimTurn = s.turn; aim = s.myMove; locked = Boolean(s.myMove); boostOn = Boolean(s.myMove?.boost); }
+        if (s.myMove && !locked) { locked = true; aim = s.myMove; boostOn = Boolean(s.myMove.boost); }
+        if (s.me.boostIn > 0) boostOn = false;
         key = `plan:${s.turn}`;
         build = () => planningScreen(s);
         break;

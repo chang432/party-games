@@ -6,8 +6,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { io: connect } = require('socket.io-client');
 const { createServer } = require('../server/index');
-const { Room } = require('../server/games/soccer/game');
-const { simulate, formation, launchSpeed, stoppingDistance, FIELD, PUCK_R, MAX_TRAVEL, PUCK_DECEL } = require('../server/games/soccer/physics');
+const { Room, BOOST_EVERY } = require('../server/games/soccer/game');
+const { simulate, formation, launchSpeed, stoppingDistance, FIELD, PUCK_R, MAX_TRAVEL, BOOST, PUCK_DECEL } = require('../server/games/soccer/physics');
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -59,6 +59,66 @@ test('physics: the ball bounces off the side walls, pucks never go into the goal
   assert.ok(wide.ball.x <= FIELD.w);
   const keeper = simulate([{ id: 'a', team: 'R', x: 900, y: 300, angle: 0, power: 1 }], { x: 100, y: 100 });
   assert.ok(keeper.pucks[0].x <= FIELD.w - PUCK_R + 0.01);
+});
+
+test('physics: per-turn stats count distance, hits and ball touches once per contact', () => {
+  // a runs into b (standing still), which is right next to the ball.
+  const r = simulate([
+    { id: 'a', team: 'L', x: 200, y: 300, angle: 0, power: 0.6 },
+    { id: 'b', team: 'R', x: 400, y: 300, angle: 0, power: 0 }
+  ], { x: 441, y: 300 });
+  assert.equal(r.stats.a.hits, 1);
+  assert.equal(r.stats.b.hitsTaken, 1);
+  assert.equal(r.stats.a.hitsTaken, 0);
+  assert.equal(r.stats.b.touches, 1, 'b knocks the ball on');
+  assert.ok(r.stats.a.distance > 150);
+  assert.ok(r.stats.b.distance > 0, 'b got shoved');
+
+  // Two pucks parked against each other don't rack up hits.
+  const still = simulate([
+    { id: 'a', team: 'L', x: 300, y: 300, angle: 0, power: 0 },
+    { id: 'b', team: 'R', x: 300 + PUCK_R * 2, y: 300, angle: 0, power: 0 }
+  ], { x: 800, y: 100 });
+  assert.equal(still.stats.a.hits + still.stats.b.hits, 0);
+});
+
+test('physics: a boosted move goes BOOST× as far', () => {
+  const plain = simulate([{ id: 'a', team: 'L', x: 30, y: 100, angle: 0, power: 0.4 }], { x: 500, y: 500 });
+  const boosted = simulate([{ id: 'a', team: 'L', x: 30, y: 100, angle: 0, power: 0.4, boost: true }], { x: 500, y: 500 });
+  const d0 = plain.pucks[0].x - 30;
+  const d1 = boosted.pucks[0].x - 30;
+  assert.ok(Math.abs(d1 / d0 - BOOST) < 0.05, `ratio ${d1 / d0}`);
+});
+
+test('boost charges every few turns and can only be used when ready', () => {
+  const { room, players } = setup(['a', 'b']);
+  const [a, b] = players;
+  startPlanning(room);
+  assert.equal(room.playerView(a).me.boostIn, BOOST_EVERY - 1);
+  assert.equal(room.setMove(a, { angle: 0, power: 0.5, boost: true }).ok, false, 'not charged on turn 1');
+  const playOut = () => {
+    room.clearTimer();
+    room.afterReplay();
+  };
+  while (room.turn < BOOST_EVERY) {
+    room.setMove(a, { angle: 0, power: 0 });
+    room.setMove(b, { angle: 0, power: 0 });
+    playOut();
+  }
+  assert.equal(room.playerView(a).me.boostIn, 0);
+  assert.equal(room.hostView().players.find((p) => p.id === a.id).boostIn, 0);
+  // Boosting "stay put" is ignored, so the charge isn't wasted.
+  assert.ok(room.setMove(a, { angle: 0, power: 0, boost: true }).ok);
+  assert.equal(room.moves.get(a.id).boost, undefined);
+  assert.ok(room.setMove(a, { angle: Math.PI / 2, power: 0.2, boost: true }).ok);
+  assert.equal(room.playerView(b).myMove, null);
+  room.setMove(b, { angle: 0, power: 0 });
+  assert.equal(room.phase, 'playing');
+  assert.equal(room.hostView().replay.moves.find((m) => m.id === a.id).boost, true);
+  playOut();
+  assert.equal(room.playerView(a).me.boostIn, BOOST_EVERY - 1, 'recharging');
+  assert.equal(room.statsFor(a.id).boosts, 1);
+  room.destroy();
 });
 
 test('physics: formations stay in their own half without overlapping', () => {
@@ -149,6 +209,10 @@ test('a goal scores for the team, resets to kickoff, and first to N wins', () =>
   shoot();
   assert.equal(room.phase, 'goal');
   assert.deepEqual(room.score, { L: 1, R: 0 });
+  const gr = room.hostView().goalReplay;
+  assert.ok(gr && gr.frames.length > 1 && gr.speed < 1, 'slow-mo goal replay');
+  assert.ok(gr.goalFrame > 0 && gr.goalFrame < gr.frames.length);
+  assert.ok(room.remaining > gr.duration * 0.01, 'goal phase lasts through the replay');
   assert.equal(room.hostView().lastGoal.scorerId, a.id);
   assert.equal(a.goals, 1);
   room.clearTimer();
@@ -161,6 +225,9 @@ test('a goal scores for the team, resets to kickoff, and first to N wins', () =>
   room.endGame('L');
   assert.equal(room.phase, 'end');
   assert.equal(room.hostView().winner, 'L');
+  const stats = room.hostView().players.find((p) => p.id === a.id).stats;
+  assert.ok(stats.touches >= 2 && stats.distance > 0, 'full-time stats');
+  assert.deepEqual(room.playerView(a).me.stats, stats);
   assert.ok(room.backToLobby());
   assert.deepEqual(room.score, { L: 0, R: 0 });
   room.destroy();

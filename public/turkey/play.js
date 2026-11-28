@@ -114,6 +114,8 @@
   let boostEnd = 0;
   let myJumpAt = -Infinity;
   let headStartEnd = 0;
+  let gobbleEnd = 0; // when the one gobble will happen (for the turkeys' warning)
+  let gobbleShow = null; // { spots, until } while the gobble is showing on pilgrims' minimaps
   let lastSent = 0;
   let sentKey = '';
   let lastFire = 0;
@@ -148,6 +150,12 @@
   });
   socket.on('fix', (p) => { me.x = p.x; me.y = p.y; });
   socket.on('jump', (j) => jumps.set(j.id, performance.now()));
+  socket.on('gobble', (g) => {
+    gobbleEnd = 0;
+    gobbleShow = { spots: g.spots, until: Date.now() + g.ms };
+    if (isTurkey()) banner(state?.me.alive === false ? 'GOBBLE GOBBLE! 🔊' : 'You gobbled! 🔊 They heard you!', 2200);
+    else banner('GOBBLE GOBBLE! 🔊 Check your map!', 2200);
+  });
   socket.on('shot', (s) => {
     if (!state) return;
     if (s.turkeyId === state.me.id) {
@@ -284,6 +292,10 @@
     for (const [id, o] of others) {
       if (tIds.has(id) === isTurkey()) dot(o.x, o.y, isTurkey() ? '#f0a030' : '#9ad1ff');
     }
+    // The one gobble: pilgrims' maps flash where the turkeys were
+    if (!isTurkey() && gobbleShow && Date.now() < gobbleShow.until && Math.floor(Date.now() / 200) % 2) {
+      for (const spot of gobbleShow.spots) dot(spot.x, spot.y, '#ff3b3b', 3);
+    }
     dot(me.x, me.y, '#fff');
     g.strokeStyle = '#fff';
     g.lineWidth = 1;
@@ -318,6 +330,12 @@
       hs.hidden = !show;
       const n = state.turkeys.length;
       if (show) hs.textContent = isTurkey() ? `RUN! Pilgrims released in ${left}` : `Head start for the turkey${n === 1 ? '' : 's'}… ${left}`;
+      // Warn turkeys just before their one gobble gives them away.
+      const gobbleLeft = Math.ceil((gobbleEnd - Date.now()) / 1000);
+      if (!show && isTurkey() && state.me.alive !== false && gobbleEnd && gobbleLeft > 0 && gobbleLeft <= 3) {
+        hs.hidden = false;
+        hs.textContent = `You’ll GOBBLE in ${gobbleLeft}… 🔊`;
+      }
     }
     requestAnimationFrame(loop);
   }
@@ -398,6 +416,28 @@
   window.addEventListener('keyup', (e) => keys.delete(e.code));
   window.addEventListener('blur', () => keys.clear());
 
+  /**
+   * Undo an accidental pinch / double-tap zoom: snap the browser back to 1×, scroll to the
+   * top, drop any stuck touches and rebuild the game screen at the right size.
+   */
+  function resetView() {
+    const meta = document.querySelector('meta[name="viewport"]');
+    const normal = 'width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover';
+    if (meta) {
+      meta.setAttribute('content', `${normal}, user-scalable=no`);
+      setTimeout(() => meta.setAttribute('content', normal), 300);
+    }
+    document.activeElement?.blur?.();
+    window.scrollTo(0, 0);
+    keys.clear();
+    input.fx = 0;
+    input.fy = 0;
+    input.turn = 0;
+    lastKey = null; // rebuild the screen (fresh canvas sized to the screen)
+    render();
+    banner('View reset', 700);
+  }
+
   // ---------- screens ----------
 
   const screen = (...kids) => h('main', { class: 'screen enter' }, kids);
@@ -409,7 +449,7 @@
       h('div', { class: 'big-emoji', text: '🦃' }),
       h('h2', { class: 'center', text: `You’re in, ${s.me.name}!` }),
       h('p', { class: 'center muted', text: `${count} player${count === 1 ? '' : 's'} · ${count >= 4 ? 'two of you' : 'one of you'} will be turkeys…` }),
-      h('p', { class: 'center muted small', text: 'Tip: turn your phone sideways for the best view.' }),
+      h('p', { class: 'center muted small', text: 'Hold your phone upright (portrait) to play.' }),
       s.me.vip
         ? h('button', {
           class: 'btn block', disabled: count < s.minPlayers, text: count < s.minPlayers ? `Need ${s.minPlayers - count} more` : 'Start the hunt!',
@@ -460,6 +500,12 @@
       h('div', { id: 'tk-headstart', class: 'tk-headstart', hidden: true }),
       h('div', { id: 'tk-banner', class: 'tk-banner', hidden: true }),
       h('div', { class: 'tk-controls' }, stick, look),
+      h('button', {
+        class: 'tk-reset', type: 'button', text: '⟲ Reset view',
+        onpointerdown: (e) => e.stopPropagation(),
+        onclick: resetView
+      }),
+      h('div', { class: 'tk-rotate' }, h('div', { class: 'tk-reveal-emoji', text: '📱' }), h('h2', { text: 'Turn your phone upright' }), h('p', { text: 'Turkey Hunt is played in portrait.' })),
       h('div', { id: 'tk-dead', class: 'tk-reveal tk-dead', hidden: true },
         h('div', { class: 'tk-reveal-emoji', text: '🍗' }),
         h('h2', { text: 'You got bagged!' }),
@@ -530,6 +576,8 @@
       if (live()) { me.x = s.me.x; me.y = s.me.y; me.a = s.me.a; others.clear(); jumps.clear(); myJumpAt = -Infinity; lastFire = 0; boostEnd = 0; }
     }
     if (s.phase === 'playing') headStartEnd = Date.now() + s.headStart;
+    gobbleEnd = s.gobbleIn != null ? Date.now() + s.gobbleIn : 0;
+    if (!live()) gobbleShow = null;
     if (key !== lastKey) {
       lastKey = key;
       document.body.classList.toggle('tk-playing', live());

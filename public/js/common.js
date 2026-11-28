@@ -43,6 +43,14 @@ window.fmt = (n) => Number(n || 0).toLocaleString();
 window.connectionBanner = function connectionBanner(socket) {
   const banner = h('div', { class: 'banner', text: 'Reconnecting…', hidden: true });
   document.body.append(banner);
+  // The server sends a fingerprint of the game files on every connect. If it changes while this
+  // page is open (a deploy or restart with new code), reload to pick up the new version; players
+  // and the TV rejoin automatically from their saved sessions.
+  let version = null;
+  socket.on('version', (v) => {
+    if (version && v !== version) location.reload();
+    version = v;
+  });
   socket.on('disconnect', () => { banner.hidden = false; });
   socket.on('connect', () => { banner.hidden = true; });
 };

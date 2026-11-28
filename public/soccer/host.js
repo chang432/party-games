@@ -101,7 +101,8 @@
       overlay = h('div', { class: 'sc-overlay' },
         h('p', { class: 'headline' }, teamName(s, 'L'), ' vs ', teamName(s, 'R')),
         h('p', { class: 'subline', text: `First to ${s.settings.goals} goal${s.settings.goals === 1 ? '' : 's'} wins` }),
-        h('p', { class: 'muted', text: 'Each turn, aim your puck on your phone. When everyone’s locked in, all moves play at once.' }));
+        h('p', { class: 'muted', text: 'Each turn, aim your puck on your phone. When everyone’s locked in, all moves play at once.' }),
+        h('p', { class: 'muted', text: `⚡ Every ${s.boostEvery} turns your boost charges — one move that goes super far.` }));
       line = h('div', { class: 'sc-line', text: 'Get ready…' });
     } else if (s.phase === 'planning') {
       const on = s.players.filter((p) => p.connected);
@@ -117,32 +118,62 @@
     } else if (s.phase === 'goal') {
       const g = s.lastGoal;
       const scorer = s.players.find((p) => p.id === g.scorerId);
-      overlay = h('div', { class: 'sc-overlay goal' },
-        h('div', { class: 'sc-goal-word', style: { color: s.teams[g.team].color }, text: 'GOAL!' }),
-        h('p', { class: 'subline' },
-          g.ownGoal && scorer ? ['Own goal by ', chip(scorer), ' — point to ', teamName(s, g.team)]
-            : scorer ? [chip(scorer), ' scores for ', teamName(s, g.team)]
-              : ['Point to ', teamName(s, g.team)]),
-        h('div', { class: 'sc-big-score' }, `${s.score.L} – ${s.score.R}`));
-      line = h('div', { class: 'sc-line', text: ' ' });
+      const credit = g.ownGoal && scorer ? ['Own goal by ', chip(scorer), ' — point to ', teamName(s, g.team)]
+        : scorer ? [chip(scorer), ' scores for ', teamName(s, g.team)]
+          : ['Point to ', teamName(s, g.team)];
+      // The celebration fades out when the slow-mo replay starts (timed off the server clock,
+      // so a re-render mid-goal doesn't restart it).
+      const r = s.goalReplay;
+      const until = r ? r.delay - r.elapsed : 0;
+      overlay = [
+        h('div', { class: 'sc-overlay goal', style: r ? { animation: `sc-fade-out 0.45s ease ${until}ms both` } : null },
+          h('div', { class: 'sc-goal-word', style: { color: s.teams[g.team].color }, text: 'GOAL!' }),
+          h('p', { class: 'subline' }, credit),
+          h('div', { class: 'sc-big-score' }, `${s.score.L} – ${s.score.R}`)),
+        r && h('div', { class: 'sc-replay-badge', style: { animation: `sc-fade-in 0.45s ease ${until}ms both` } },
+          h('span', { class: 'sc-rec' }), 'REPLAY', h('small', { text: 'slow-mo' }))
+      ];
+      line = h('div', { class: 'sc-line' }, ...credit, h('span', { class: 'muted', text: `  ·  ${s.score.L} – ${s.score.R}` }));
     }
     return h('div', { class: 'sc-stage' },
-      h('div', { class: 'sc-pitch-wrap' }, pitch.canvas, overlay),
+      h('div', { class: `sc-pitch-wrap${s.phase === 'goal' && s.goalReplay ? ' replaying' : ''}` }, pitch.canvas, overlay),
       line);
+  }
+
+  function statsTable(s) {
+    const order = { [s.winner]: 0 };
+    const rows = s.players.filter((p) => p.stats)
+      .sort((a, b) => (order[a.team] ?? 1) - (order[b.team] ?? 1) || b.goals - a.goals || b.stats.touches - a.stats.touches);
+    // Highlight the best value in each column.
+    const best = Object.fromEntries(Pitch.STATS.map((st) => [st.key, Math.max(0, ...rows.map(st.get))]));
+    return h('table', { class: 'sc-stats' },
+      h('thead', null, h('tr', null,
+        h('th', { class: 'name', text: 'Player' }),
+        Pitch.STATS.map((st) => h('th', null, h('span', { class: 'sc-stat-icon', text: st.icon }), st.label)))),
+      h('tbody', null, rows.map((p) => h('tr', { class: p.connected ? '' : 'off', style: { '--c': s.teams[p.team].color } },
+        h('td', { class: 'name' }, h('span', { class: 'gf-dot' }), p.name, p.team === s.winner ? ' 🏆' : ''),
+        Pitch.STATS.map((st) => {
+          const v = st.get(p);
+          return h('td', { class: v && v === best[st.key] ? 'top' : '', text: st.fmt ? st.fmt(v) : v });
+        })))));
+  }
+
+  function awardCards(s) {
+    const list = Pitch.awards(s.players);
+    if (!list.length) return null;
+    return h('div', { class: 'sc-awards' }, list.map((a) => h('div', { class: 'sc-award' },
+      h('div', { class: 'sc-award-icon', text: a.icon }),
+      h('div', { class: 'sc-award-title', text: a.title }),
+      h('div', { class: 'sc-award-who' }, a.winners.map((p) => chip(p))),
+      h('div', { class: 'sc-award-val muted', text: a.value }))));
   }
 
   function end(s) {
     const w = s.winner;
-    const roster = (t) => h('div', { class: 'sc-team-col', style: { '--c': s.teams[t].color } },
-      h('div', { class: 'sc-team-head', text: `${s.teams[t].name}${t === w ? ' 🏆' : ''}` }),
-      s.players.filter((p) => p.team === t).sort((a, b) => b.goals - a.goals).map((p) =>
-        h('div', { class: `slot filled${p.connected ? '' : ' off'}`, style: { '--c': s.teams[t].color } },
-          p.name, p.goals ? ` · ${'⚽'.repeat(Math.min(p.goals, 5))}` : '')));
     return h('div', { style: { display: 'contents' } },
-      h('div', { class: 'crown', text: '🏆' }),
-      h('p', { class: 'headline' }, teamName(s, w), ' wins!'),
-      h('div', { class: 'sc-big-score' }, `${s.score.L} – ${s.score.R}`),
-      h('div', { class: 'sc-teams end' }, roster('L'), roster('R')),
+      h('p', { class: 'headline' }, '🏆 ', teamName(s, w), ' wins!  ', h('span', { class: 'sc-end-score', text: `${s.score.L} – ${s.score.R}` })),
+      awardCards(s),
+      statsTable(s),
       h('div', { class: 'end-actions' },
         h('button', { class: 'btn', text: 'Play again', onclick: () => socket.emit('game:again') }),
         h('button', { class: 'btn ghost', text: 'New room', onclick: () => { sessionStorage.removeItem(SESSION_KEY); location.reload(); } }),
@@ -173,6 +204,12 @@
       if (playingId !== s.replay.id) {
         playingId = s.replay.id;
         pitch.play(s.replay, base, Pitch.REVEAL_MS);
+      }
+    } else if (s.phase === 'goal' && s.goalReplay) {
+      if (playingId !== s.goalReplay.id) {
+        playingId = s.goalReplay.id;
+        const r = s.goalReplay;
+        pitch.play(r, base, r.delay, { speed: r.speed, trail: true, flash: true });
       }
     } else {
       playingId = null;

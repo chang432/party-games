@@ -92,9 +92,24 @@
     }
 
     function drawArrow(a) {
-      const len = a.power * field.maxTravel;
+      const len = a.power * field.maxTravel * (a.boost ? field.boost : 1);
       const tx = a.x + Math.cos(a.angle) * len;
       const ty = a.y + Math.sin(a.angle) * len;
+      if (a.boost && len > field.puckR) {
+        // Boosted: a glowing gold band under the arrow.
+        ctx.save();
+        ctx.globalAlpha = (a.alpha ?? 1) * 0.55;
+        ctx.strokeStyle = '#ffb627';
+        ctx.lineWidth = a.mine ? 20 : 16;
+        ctx.lineCap = 'round';
+        ctx.shadowColor = '#ffb627';
+        ctx.shadowBlur = 18;
+        ctx.beginPath();
+        ctx.moveTo(a.x + Math.cos(a.angle) * field.puckR, a.y + Math.sin(a.angle) * field.puckR);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        ctx.restore();
+      }
       ctx.save();
       ctx.strokeStyle = a.color;
       ctx.fillStyle = a.color;
@@ -142,6 +157,14 @@
         ctx.strokeStyle = '#fff';
         ctx.beginPath(); ctx.arc(p.x, p.y, field.puckR + 7, 0, Math.PI * 2); ctx.stroke();
       }
+      if (p.boost) {
+        ctx.lineWidth = 5;
+        ctx.strokeStyle = '#ffb627';
+        ctx.shadowColor = '#ffb627';
+        ctx.shadowBlur = 16;
+        ctx.beginPath(); ctx.arc(p.x, p.y, field.puckR + 4, 0, Math.PI * 2); ctx.stroke();
+        ctx.shadowBlur = 0;
+      }
       if (p.active) {
         ctx.lineWidth = 4;
         ctx.strokeStyle = '#ffb627';
@@ -181,6 +204,12 @@
           ctx.font = '900 16px system-ui, sans-serif';
           ctx.fillText('✓', vx + 22, vy - 21);
         }
+        if (p.boostReady) {
+          ctx.fillStyle = '#ffb627';
+          ctx.beginPath(); ctx.arc(vx - 22, vy - 22, 12, 0, Math.PI * 2); ctx.fill();
+          ctx.font = '900 15px system-ui, sans-serif';
+          ctx.fillText('⚡', vx - 22, vy - 21);
+        }
         if (names && p.name) {
           ctx.font = '800 17px ui-rounded, system-ui, sans-serif';
           const tw = ctx.measureText(p.name).width + 14;
@@ -203,22 +232,39 @@
       if (!scene) return;
       for (const a of scene.arrows || []) if (a.under) drawArrow(a);
       for (const p of scene.pucks) drawPuck(p, k);
+      if (scene.trail) {
+        scene.trail.forEach((t, i) => {
+          ctx.globalAlpha = ((i + 1) / (scene.trail.length + 1)) * 0.45;
+          ctx.fillStyle = '#fff';
+          ctx.beginPath(); ctx.arc(t.x, t.y, field.ballR * (0.5 + (0.5 * (i + 1)) / scene.trail.length), 0, Math.PI * 2); ctx.fill();
+        });
+        ctx.globalAlpha = 1;
+      }
       if (scene.ball) drawBall(scene.ball);
       for (const a of scene.arrows || []) if (!a.under) drawArrow(a);
       drawLabels(scene.pucks, k);
+      if (scene.flash > 0) {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.fillStyle = `rgba(255,248,236,${scene.flash * 0.6})`;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
     }
 
     /**
      * Play a turn: show everyone's arrows for `reveal` ms, then the recorded frames.
      * `base` is the scene at the start (puck metadata + positions).
+     * opts.speed slows playback down (0.35 = slow-mo), opts.trail draws a ball trail and
+     * opts.flash flashes the screen when the ball crosses the line (replay.goalFrame).
      */
-    function play(replay, base, revealMs) {
+    function play(replay, base, revealMs, opts = {}) {
       stop();
+      const speed = opts.speed || 1;
       const started = performance.now() - (replay.elapsed || 0);
       const index = new Map(replay.ids.map((id, i) => [id, i]));
-      const arrows = replay.moves.filter((m) => m.power > 0).map((m) => {
+      const boosted = new Set((replay.moves || []).filter((m) => m.boost && m.power > 0).map((m) => m.id));
+      const arrows = (replay.moves || []).filter((m) => m.power > 0).map((m) => {
         const p = base.pucks.find((q) => q.id === m.id);
-        return p && { x: p.x, y: p.y, angle: m.angle, power: m.power, color: teams[p.team].color, ghost: false, under: true };
+        return p && { x: p.x, y: p.y, angle: m.angle, power: m.power, boost: m.boost, color: teams[p.team].color, ghost: false, under: true };
       }).filter(Boolean);
       const last = replay.frames.length - 1;
       const tick = () => {
@@ -226,8 +272,17 @@
         if (t < revealMs) {
           const pulse = 0.6 + 0.4 * Math.sin(t / 120);
           scene = { ...base, arrows: arrows.map((a) => ({ ...a, alpha: pulse })) };
+          if (!arrows.length) {
+            // Nothing to reveal (e.g. a goal replay waiting to start): hold the first frame.
+            const A = replay.frames[0];
+            scene = {
+              ...base,
+              ball: { x: A[0], y: A[1] },
+              pucks: base.pucks.map((p) => { const n = index.get(p.id); return n == null ? p : { ...p, x: A[2 + n * 2], y: A[3 + n * 2] }; })
+            };
+          }
         } else {
-          const f = Math.min(last, ((t - revealMs) / 1000) * replay.fps);
+          const f = Math.min(last, ((t - revealMs) / 1000) * replay.fps * speed);
           const i = Math.floor(f);
           const j = Math.min(last, i + 1);
           const u = f - i;
@@ -240,9 +295,25 @@
             ball: { x: at(0), y: at(1) },
             pucks: base.pucks.map((p) => {
               const n = index.get(p.id);
-              return n == null ? p : { ...p, x: at(2 + n * 2), y: at(3 + n * 2) };
+              return n == null ? p : { ...p, x: at(2 + n * 2), y: at(3 + n * 2), boost: boosted.has(p.id) && f < last };
             })
           };
+          if (opts.trail) {
+            scene.trail = [];
+            for (let back = 12; back >= 1; back--) {
+              const g = f - back * 0.5;
+              if (g < 0) continue;
+              const gi = Math.floor(g);
+              const gj = Math.min(last, gi + 1);
+              const gu = g - gi;
+              const P = replay.frames[gi];
+              const Q = replay.frames[gj];
+              scene.trail.push({ x: P[0] + (Q[0] - P[0]) * gu, y: P[1] + (Q[1] - P[1]) * gu });
+            }
+          }
+          if (opts.flash && replay.goalFrame != null && f >= replay.goalFrame) {
+            scene.flash = Math.max(0, 1 - (f - replay.goalFrame) / (replay.fps * 0.4));
+          }
           if (f >= last) { draw(); raf = 0; return; }
         }
         draw();
@@ -292,10 +363,48 @@
         initials: name.slice(0, 2),
         me: pk.id === meId,
         off: p ? !p.connected : true,
-        ready: Boolean(p?.ready)
+        ready: Boolean(p?.ready),
+        boostReady: s.phase === 'planning' && p?.boostIn === 0
       };
     });
   }
 
-  window.Pitch = { createPitch, puckScene, REVEAL_MS: 1200 };
+  // Field units → metres (the 1000-unit pitch is 100 m long).
+  const metres = (u) => Math.round(u / 10);
+
+  // The stats shown at full time, in table order.
+  const STATS = [
+    { key: 'goals', icon: '⚽', label: 'Goals', get: (p) => p.goals || 0 },
+    { key: 'touches', icon: '👟', label: 'Touches', get: (p) => p.stats.touches },
+    { key: 'hits', icon: '💥', label: 'Hits', get: (p) => p.stats.hits },
+    { key: 'hitsTaken', icon: '🤕', label: 'Got hit', get: (p) => p.stats.hitsTaken },
+    { key: 'distance', icon: '🏃', label: 'Distance', get: (p) => p.stats.distance, fmt: (v) => `${metres(v)} m` },
+    { key: 'boosts', icon: '⚡', label: 'Boosts', get: (p) => p.stats.boosts }
+  ];
+
+  const AWARDS = [
+    { stat: 'goals', title: 'Golden Boot', icon: '👑' },
+    { stat: 'distance', title: 'Marathon Runner', icon: '🏃' },
+    { stat: 'hits', title: 'Bulldozer', icon: '💥' },
+    { stat: 'touches', title: 'Ball Magnet', icon: '🧲' },
+    { stat: 'hitsTaken', title: 'Punching Bag', icon: '🥴' },
+    { stat: 'ownGoals', title: 'Wrong Way', icon: '🙃', get: (p) => p.stats.ownGoals }
+  ];
+
+  /** Full-time awards: the leader in each stat (ties share it), skipping stats nobody scored in. */
+  function awards(players) {
+    const ps = players.filter((p) => p.stats);
+    const out = [];
+    for (const a of AWARDS) {
+      const stat = STATS.find((st) => st.key === a.stat);
+      const get = a.get || stat.get;
+      const best = Math.max(0, ...ps.map(get));
+      if (!best) continue;
+      const winners = ps.filter((p) => get(p) === best);
+      out.push({ ...a, winners, value: stat?.fmt ? stat.fmt(best) : String(best) });
+    }
+    return out;
+  }
+
+  window.Pitch = { createPitch, puckScene, awards, STATS, REVEAL_MS: 1200 };
 })();

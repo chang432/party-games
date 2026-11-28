@@ -520,6 +520,51 @@ button, input, textarea { font: inherit; }
 .sc-controls:has(#sc-stay[hidden]) { grid-template-columns: 1fr; }
 .sc-mini-score { font-weight: 900; font-size: 1.2rem; font-variant-numeric: tabular-nums; }
 
+/* ⚡ boost */
+.sc-controls .sc-boost { grid-column: 1 / -1; padding: 0.6em; font-size: 0.95rem; }
+.sc-controls .sc-boost:not(:disabled) { background: rgba(255, 182, 39, 0.22); color: var(--accent); outline: 2px dashed var(--accent); }
+.sc-controls .sc-boost.on { background: var(--accent); color: var(--card-ink); outline: none; box-shadow: 0 0 18px rgba(255, 182, 39, 0.8), var(--shadow); animation: sc-glow 1s ease-in-out infinite alternate; }
+@keyframes sc-glow { to { box-shadow: 0 0 4px rgba(255, 182, 39, 0.4), var(--shadow); } }
+
+/* goal replay */
+@keyframes sc-fade-out { to { opacity: 0; visibility: hidden; } }
+@keyframes sc-fade-in { from { opacity: 0; } to { opacity: 1; } }
+.sc-pitch-wrap.replaying .sc-pitch { filter: saturate(0.75) contrast(1.08); }
+.sc-replay-badge {
+  position: absolute; top: 0.6em; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 0.45em; pointer-events: none;
+  background: rgba(27, 15, 59, 0.8); padding: 0.3em 0.8em; border-radius: 999px; font-weight: 900; letter-spacing: 0.12em; font-size: 1.3em;
+}
+.sc-replay-badge small { font-weight: 700; letter-spacing: 0.05em; color: var(--muted); font-size: 0.7em; }
+.sc-rec { width: 0.7em; height: 0.7em; border-radius: 50%; background: var(--hot); animation: sc-blink 1s steps(2, start) infinite; }
+@keyframes sc-blink { to { visibility: hidden; } }
+
+/* full-time stats */
+.sc-end-score { font-variant-numeric: tabular-nums; color: var(--muted); }
+.sc-awards { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.8em; max-width: 70em; }
+.sc-award { background: rgba(255, 255, 255, 0.08); border-radius: 14px; padding: 0.4em 0.8em; min-width: 8.5em; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 0.2em; }
+.sc-award-icon { font-size: 1.4em; line-height: 1; }
+.sc-award-title { font-weight: 900; text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.85em; color: var(--accent); }
+.sc-award-who { display: flex; flex-wrap: wrap; gap: 0.3em; justify-content: center; }
+.sc-award-who .chip { font-size: 0.95em; padding: 0.05em 0.5em; }
+.sc-award-val { font-size: 0.9em; font-variant-numeric: tabular-nums; }
+.sc-stats { border-collapse: separate; border-spacing: 0 0.25em; font-weight: 800; font-variant-numeric: tabular-nums; font-size: 1.05em; }
+.sc-stats th { color: var(--muted); font-size: 0.75em; text-transform: uppercase; letter-spacing: 0.06em; padding: 0 0.7em; white-space: nowrap; }
+.sc-stats .sc-stat-icon { display: block; font-size: 1.2em; letter-spacing: 0; }
+.sc-stats td { background: rgba(255, 255, 255, 0.08); padding: 0.25em 0.8em; text-align: center; white-space: nowrap; }
+.sc-stats td:first-child { border-radius: 10px 0 0 10px; border-left: 5px solid var(--c); }
+.sc-stats td:last-child { border-radius: 0 10px 10px 0; }
+.sc-stats td.name, .sc-stats th.name { text-align: left; }
+.sc-stats td.name .gf-dot { margin-right: 0.45em; vertical-align: -0.05em; }
+.sc-stats td.name .gf-dot { background: var(--c); }
+.sc-stats td.top { color: var(--accent); }
+.sc-stats tr.off { opacity: 0.5; }
+.sc-my-awards { display: flex; flex-wrap: wrap; gap: 0.4rem; justify-content: center; }
+.sc-my-award { background: var(--accent); color: var(--card-ink); border-radius: 999px; padding: 0.2em 0.7em; font-weight: 900; font-size: 0.95rem; }
+.sc-my-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr)); gap: 0.4rem; }
+.sc-my-stat { background: rgba(255, 255, 255, 0.08); border-radius: 12px; padding: 0.45rem; text-align: center; }
+.sc-my-stat-val { font-weight: 900; font-size: 1.2rem; font-variant-numeric: tabular-nums; }
+.sc-my-stat-label { font-size: 0.8rem; color: var(--muted); font-weight: 700; }
+
 /* ---------------- Mini Golf ---------------- */
 .gf-logo { color: #f9f871; text-shadow: 0 6px 0 #2f8f4e, 0 12px 24px rgba(0, 0, 0, 0.35); }
 .logo.small.gf-logo { text-shadow: 0 3px 0 #2f8f4e; }
@@ -667,13 +712,22 @@ body.tk-playing #app.phone { max-width: none; padding: 0; min-height: 100dvh; }
 .tk-reveal p { max-width: 26rem; margin: 0; color: var(--muted); }
 .is-turkey .tk-reveal h2 { color: #f08a24; }
 
-/* Portrait phones: the view on top, the controls underneath it */
-@media (orientation: portrait) {
-  .tk-view { height: 56%; }
-  .tk-controls { top: 56%; background: #1b0f3b; border-top: 3px solid #3a1670; }
-  .tk-minimap { top: auto; bottom: calc(44% + 0.6rem); }
-  .tk-banner { top: 28%; }
+/* Portrait only: the view on top, the controls underneath it */
+.tk-game { touch-action: none; }
+.tk-view { height: 56%; }
+.tk-controls { top: 56%; bottom: 0; background: #1b0f3b; border-top: 3px solid #3a1670; }
+.tk-minimap { top: auto; bottom: calc(44% + 0.6rem); }
+.tk-banner { top: 28%; }
+.tk-hint { top: 0.7rem; bottom: auto; }
+.tk-reset {
+  position: absolute; left: 50%; bottom: max(0.6rem, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 5;
+  border: 2px solid rgba(255,255,255,0.35); border-radius: 999px; background: rgba(255,255,255,0.12); color: #fff;
+  font: inherit; font-weight: 800; font-size: 0.9rem; padding: 0.45rem 1rem; touch-action: manipulation; white-space: nowrap;
 }
+.tk-reset:active { background: rgba(255,255,255,0.3); }
+.tk-rotate { display: none; position: absolute; inset: 0; z-index: 20; flex-direction: column; align-items: center; justify-content: center; gap: 0.5rem; background: #1b0f3b; text-align: center; padding: 1rem; }
+.tk-rotate h2 { margin: 0; }
+@media (orientation: landscape) and (max-height: 600px) { .tk-rotate { display: flex; } }
 
 .tk-boost { background: rgba(76, 201, 240, 0.85); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; line-height: 1; }
 .tk-boost:active { background: #4cc9f0; }

@@ -13,6 +13,7 @@ const PUCK_DECEL = 420; // units / s², constant rolling friction
 const BALL_DECEL = 300;
 const DRAG = 0.35; // extra exponential damping per second, keeps fast hits from sliding forever
 const MAX_TRAVEL = 760; // how far a puck goes on its own at full power
+const BOOST = 2.2; // a boosted move travels this many times further (and hits that much harder)
 const WALL_BOUNCE = 0.75;
 const PUCK_BOUNCE = 0.8;
 const BALL_BOUNCE = 0.9;
@@ -27,8 +28,8 @@ const REST_SPEED = 6;
  * Launch speed for a power in [0, 1]. Ignoring collisions, the puck comes to rest
  * `power * MAX_TRAVEL` away, which is what the phone shows as the aim point.
  */
-function launchSpeed(power) {
-  const d = Math.max(0, Math.min(1, power)) * MAX_TRAVEL;
+function launchSpeed(power, boost = false) {
+  const d = Math.max(0, Math.min(1, power)) * MAX_TRAVEL * (boost ? BOOST : 1);
   // Solve the stopping distance under constant decel + exponential drag numerically-ish:
   // drag is small, so start from v = sqrt(2ad) and correct for it.
   let v = Math.sqrt(2 * PUCK_DECEL * d);
@@ -104,17 +105,26 @@ function collide(a, b, bounce) {
   return true;
 }
 
+const newStats = () => ({ distance: 0, hits: 0, hitsTaken: 0, touches: 0 });
+
 /**
- * pucks: [{ id, team: 'L'|'R', x, y, angle, power }]; ball: { x, y }.
+ * pucks: [{ id, team: 'L'|'R', x, y, angle, power, boost? }]; ball: { x, y }.
  * The L team defends the left goal and attacks to the right.
- * Returns { frames, ids, goal: null | { team, scorerId, ownGoal, frame }, pucks, ball }.
+ * Returns { frames, ids, goal: null | { team, scorerId, ownGoal, frame }, pucks, ball, stats }.
  * Each frame is [ballX, ballY, puck0X, puck0Y, …] rounded to whole units.
+ * stats: { [id]: { distance, hits, hitsTaken, touches } } for this turn. A "hit" is a
+ * new puck-on-puck contact, credited to whichever puck was moving faster; a "touch" is a new
+ * contact with the ball.
  */
 function simulate(pucks, ball) {
   const bodies = pucks.map((p) => {
-    const v = launchSpeed(p.power || 0);
+    const v = launchSpeed(p.power || 0, Boolean(p.boost));
     return { id: p.id, team: p.team, x: p.x, y: p.y, r: PUCK_R, m: PUCK_MASS, vx: Math.cos(p.angle || 0) * v, vy: Math.sin(p.angle || 0) * v };
   });
+  const stats = Object.fromEntries(bodies.map((p) => [p.id, newStats()]));
+  // Pairs touching at the end of the previous step, so resting contact isn't counted every step.
+  let touching = new Set();
+  const nowTouching = new Set();
   const b = { ball: true, x: ball.x, y: ball.y, r: BALL_R, m: BALL_MASS, vx: 0, vy: 0 };
   const posts = POSTS.map((p) => ({ ...p, r: POST_R, static: true, vx: 0, vy: 0 }));
   const frames = [];
@@ -130,6 +140,8 @@ function simulate(pucks, ball) {
 
   const maxSteps = Math.round(MAX_SECONDS / DT);
   for (let step = 1; step <= maxSteps; step++) {
+    const prevXY = bodies.map((p) => [p.x, p.y]);
+    nowTouching.clear();
     for (const o of [...bodies, b]) {
       o.x += o.vx * DT;
       o.y += o.vy * DT;
@@ -144,8 +156,27 @@ function simulate(pucks, ball) {
     // A couple of passes so piles of pucks settle without sinking into each other.
     for (let pass = 0; pass < 2; pass++) {
       for (let i = 0; i < bodies.length; i++) {
-        for (let j = i + 1; j < bodies.length; j++) collide(bodies[i], bodies[j], PUCK_BOUNCE);
-        if (collide(bodies[i], b, BALL_BOUNCE)) lastTouch = bodies[i];
+        for (let j = i + 1; j < bodies.length; j++) {
+          const P = bodies[i];
+          const Q = bodies[j];
+          const sp = Math.hypot(P.vx, P.vy);
+          const sq = Math.hypot(Q.vx, Q.vy);
+          if (collide(P, Q, PUCK_BOUNCE)) {
+            const key = `${i}:${j}`;
+            if (!touching.has(key) && !nowTouching.has(key) && Math.max(sp, sq) > REST_SPEED) {
+              const [hitter, hit] = sp >= sq ? [P, Q] : [Q, P];
+              stats[hitter.id].hits += 1;
+              stats[hit.id].hitsTaken += 1;
+            }
+            nowTouching.add(key);
+          }
+        }
+        if (collide(bodies[i], b, BALL_BOUNCE)) {
+          lastTouch = bodies[i];
+          const key = `${i}:ball`;
+          if (!touching.has(key) && !nowTouching.has(key)) stats[bodies[i].id].touches += 1;
+          nowTouching.add(key);
+        }
       }
       for (const post of posts) {
         collide(post, b, BALL_BOUNCE);
@@ -153,6 +184,14 @@ function simulate(pucks, ball) {
       }
       for (const o of [...bodies, b]) walls(o);
     }
+    bodies.forEach((p, i) => { stats[p.id].distance += Math.hypot(p.x - prevXY[i][0], p.y - prevXY[i][1]); });
+    // Still in contact = within a whisker of touching (collisions leave them exactly apart).
+    touching = new Set([...touching, ...nowTouching].filter((key) => {
+      const [i, j] = key.split(':');
+      const P = bodies[i];
+      const Q = j === 'ball' ? b : bodies[j];
+      return Math.hypot(P.x - Q.x, P.y - Q.y) < P.r + Q.r + 2;
+    }));
 
     if (!goal && (b.x < 0 || b.x > FIELD.w)) {
       // Ball over the left line → the R team scores, and vice versa.
@@ -179,7 +218,8 @@ function simulate(pucks, ball) {
     ids: bodies.map((p) => p.id),
     goal,
     pucks: bodies.map((p) => ({ id: p.id, x: p.x, y: p.y })),
-    ball: { x: b.x, y: b.y }
+    ball: { x: b.x, y: b.y },
+    stats
   };
 }
 
@@ -201,6 +241,6 @@ function formation(count, team) {
 }
 
 module.exports = {
-  FIELD, PUCK_R, BALL_R, MAX_TRAVEL, POST_R, PUCK_DECEL,
+  FIELD, PUCK_R, BALL_R, MAX_TRAVEL, BOOST, POST_R, PUCK_DECEL,
   simulate, formation, launchSpeed, stoppingDistance
 };

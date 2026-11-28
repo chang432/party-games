@@ -1,5 +1,6 @@
 /* Turkey Hunt — big-screen host view: a top-down map of the farm showing the pilgrims.
-   Turkeys are never shown (everyone can see the TV), and shots only flash at the shooter. */
+   Turkeys are hidden (everyone can see the TV) except during the one gobble a third of the
+   way through, and shots only flash at the shooter. */
 (() => {
   const socket = io();
   const app = $('#app');
@@ -15,6 +16,7 @@
   const flashes = []; // muzzle flashes { from, at }
   const feed = []; // recent events { text, at }
   let boostAlert = 0; // until when to show "speed boost used"
+  let gobble = null; // { spots, at, ms }
   connectionBanner(socket);
 
   const create = () =>
@@ -55,6 +57,7 @@
     if (s.killed) addFeed(`🍗 ${nameOf(s.by)} bagged ${nameOf(s.turkeyId)}!`);
     else if (s.damage) { addFeed(`🎯 ${nameOf(s.by)} hit a turkey!`); flashHearts(); }
   });
+  socket.on('gobble', (g) => { gobble = { ...g, at: performance.now() }; addFeed('🔊 GOBBLE GOBBLE! The turkeys gave themselves away!'); });
   socket.on('boost', (b) => { boostAlert = Date.now() + b.ms; addFeed('💨 A turkey is boosting!'); });
 
   const joinHost = () => `${location.host}/play`;
@@ -110,6 +113,21 @@
       g.beginPath(); g.arc(f.from[0] * TILE, f.from[1] * TILE, 6 + age * 40, 0, Math.PI * 2); g.fill();
     }
     g.globalAlpha = 1;
+    // The gobble: rings where each turkey was
+    if (gobble && now - gobble.at < gobble.ms) {
+      const age = (now - gobble.at) / gobble.ms;
+      g.lineWidth = 5;
+      for (const spot of gobble.spots) {
+        g.strokeStyle = `rgba(255, 70, 70, ${1 - age})`;
+        for (const r of [age, (age + 0.33) % 1, (age + 0.66) % 1]) {
+          g.beginPath(); g.arc(spot.x * TILE, spot.y * TILE, 8 + r * TILE * 3, 0, Math.PI * 2); g.stroke();
+        }
+        const img = TurkeyRender.SPRITES.turkey;
+        g.globalAlpha = 1 - age;
+        g.drawImage(img, spot.x * TILE - 16, spot.y * TILE - 14, 32, 28);
+        g.globalAlpha = 1;
+      }
+    }
     // Players
     for (const [id, o] of shown) {
       o.x += (o.tx - o.x) * k;
@@ -139,9 +157,10 @@
     const status = $('#tk-spotted');
     if (status) {
       const zooming = Date.now() < boostAlert;
+      const gobbling = gobble && now - gobble.at < gobble.ms;
       const alive = s.turkeys.filter((t) => t.alive).length;
-      status.textContent = zooming ? '💨 A turkey is boosting!' : `${alive} turkey${alive === 1 ? '' : 's'} hiding somewhere…`;
-      status.classList.toggle('on', zooming);
+      status.textContent = gobbling ? '🔊 GOBBLE GOBBLE!' : zooming ? '💨 A turkey is boosting!' : `${alive} turkey${alive === 1 ? '' : 's'} hiding somewhere…`;
+      status.classList.toggle('on', zooming || gobbling);
     }
     const hs = $('#tk-tv-headstart');
     if (hs) {
@@ -216,7 +235,7 @@
       h('div', { class: 'tk-reveal-emoji', text: many ? '🦃🦃' : '🦃' }),
       h('p', { class: 'headline', text: `${names.join(' & ')} ${many ? 'are the turkeys' : 'is the turkey'}!` }),
       h('p', { class: 'subline', text: `Pilgrims: land ${s.rules.turkeyHp} hits on ${many ? 'each turkey' : 'the turkey'}. Turkeys: survive ${s.settings.duration} seconds.` }),
-      h('p', { class: 'muted', text: 'Turkeys never show up on this screen. You’ll have to find them yourselves!' }),
+      h('p', { class: 'muted', text: 'Turkeys stay hidden on this screen, except for one GOBBLE a third of the way through!' }),
       h('div', { class: 'tk-reveal-count', 'data-countdown': '' }));
     return h('div', { class: 'tk-tv-stage' },
       h('div', { class: 'tk-tv-map-wrap' }, ensureMap(), overlay,
@@ -273,7 +292,7 @@
     if (!screens[s.phase] && reloadForUnknownPhase(s.phase)) return;
     const isStage = screens[s.phase] === stage;
     const key = `${s.code}:${isStage ? 'map' : s.phase}`;
-    if (key !== lastKey && s.phase === 'countdown') { shown.clear(); flashes.length = 0; feed.length = 0; }
+    if (key !== lastKey && s.phase === 'countdown') { shown.clear(); flashes.length = 0; feed.length = 0; gobble = null; }
     const wrap = h('main', { class: `screen${key !== lastKey ? ' enter' : ''}${isStage ? ' tk-tv-screen' : ''}` },
       (screens[s.phase] || (() => h('div')))(s));
     lastKey = key;

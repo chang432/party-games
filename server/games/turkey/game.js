@@ -4,7 +4,8 @@
 // 2–3 players); everyone else is a pilgrim with a slow-loading blunderbuss. Pilgrims win by
 // bagging every turkey (3 hits each); the turkeys win if any of them survives the clock.
 // Turkeys can boost and jump (shots pass under a jumping turkey). The turkeys' locations are
-// never revealed: the TV only shows pilgrims, and nothing points pilgrims at a turkey.
+// hidden: the TV only shows pilgrims, except for one GOBBLE a third of the way through the
+// round, when every turkey still alive gives away where it is for a few seconds.
 //
 // Phones simulate their own movement (with the shared world rules) and report positions;
 // the server checks every move against speed limits and walls, decides every shot, and
@@ -27,6 +28,7 @@ const INVULNERABLE_MS = 800; // after a hit, so one volley can't do all the dama
 const TURKEY_AWAY_MS = 15000;
 const HISTORY_MS = 400; // turkey positions kept for lag-forgiving hit checks
 const REWIND_MS = 150;
+const GOBBLE_SHOW_MS = 3500; // how long the one gobble shows where the turkeys are
 
 /** Two turkeys once there are enough pilgrims to hunt them; one in small games. */
 const turkeyCount = (players) => (players >= 4 ? 2 : 1);
@@ -40,6 +42,7 @@ class Room extends BaseRoom {
     super(code, emit);
     this.settings = { duration: DEFAULT_DURATION };
     this.snapTimer = null;
+    this.gobbleTimer = null;
     this.turkeys = new Map();
     this.resetGame();
   }
@@ -49,12 +52,14 @@ class Room extends BaseRoom {
     this.turkeys = new Map(); // id → { hp, alive, fled, boostsLeft, boostUntil, jumpAt, lastHitAt, history, awayTimer }
     this.kills = []; // { turkeyId, by }
     this.headStartUntil = 0;
+    this.gobbleAt = 0; // when the one gobble happens (0 = not scheduled / already done)
     this.result = null;
   }
 
   stopLoops() {
     clearInterval(this.snapTimer);
-    this.snapTimer = null;
+    clearTimeout(this.gobbleTimer);
+    this.snapTimer = this.gobbleTimer = null;
     for (const t of this.turkeys?.values() ?? []) clearTimeout(t.awayTimer);
   }
 
@@ -149,6 +154,18 @@ class Room extends BaseRoom {
     this.headStartUntil = Date.now() + dur(HEAD_START_MS);
     for (const p of this.list) p.lastMoveAt = Date.now();
     this.setTimer(dur(this.settings.duration * 1000), () => this.endGame('turkeys'));
+    const gobbleIn = dur((this.settings.duration * 1000) / 3);
+    this.gobbleAt = Date.now() + gobbleIn;
+    this.gobbleTimer = setTimeout(() => this.gobble(), gobbleIn);
+    this.broadcast();
+  }
+
+  /** A third of the way in, every turkey still alive gobbles: the one time they're revealed. */
+  gobble() {
+    this.gobbleAt = 0;
+    if (this.phase !== 'playing') return;
+    const spots = this.aliveTurkeys.map((p) => ({ id: p.id, x: +p.x.toFixed(2), y: +p.y.toFixed(2) }));
+    this.emitAll('gobble', { spots, ms: GOBBLE_SHOW_MS });
     this.broadcast();
   }
 
@@ -364,6 +381,7 @@ class Room extends BaseRoom {
       // Health and boosts only, never positions.
       turkeys: this.phase === 'lobby' ? [] : [...this.turkeys].map(([id, t]) => ({ id, hp: t.hp, alive: t.alive, fled: t.fled, boostsLeft: t.boostsLeft })),
       headStart: this.phase === 'playing' ? Math.max(0, this.headStartUntil - Date.now()) : live ? dur(HEAD_START_MS) : 0,
+      gobbleIn: this.phase === 'playing' && this.gobbleAt ? Math.max(0, this.gobbleAt - Date.now()) : null,
       result: this.result,
       players: this.playersView().map((p) => {
         const full = this.players.get(p.id);

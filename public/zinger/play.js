@@ -42,14 +42,15 @@
 
   function join(code, name, token, silent) {
     joining = true;
-    socket.emit('player:join', { code, name, token }, (res) => {
+    socket.emit('player:join', { code, name, token, game: 'zinger' }, (res) => {
       joining = false;
+      if (res?.redirect) { location.href = res.redirect; return; }
       if (res?.ok) {
         session = { code: res.code, token: res.token, name: res.name };
         localStorage.setItem(STORE_KEY, JSON.stringify(session));
         localStorage.setItem(NAME_KEY, res.name);
         joinError = '';
-        if (urlCode !== res.code) history.replaceState(null, '', `/play?code=${res.code}`);
+        if (urlCode !== res.code) history.replaceState(null, '', `/zinger/play?code=${res.code}`);
       } else {
         if (silent) {
           session = null;
@@ -70,7 +71,7 @@
     session = null;
     state = null;
     localStorage.removeItem(STORE_KEY);
-    location.href = '/play';
+    location.href = '/zinger/play';
   }
 
   // ---------- rendering ----------
@@ -263,6 +264,7 @@
       }
 
       default:
+        if (reloadForUnknownPhase(s.phase)) return;
         key = `unknown:${s.phase}`;
         build = () => waiting('🤔', 'Hang tight…');
     }

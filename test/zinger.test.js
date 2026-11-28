@@ -165,7 +165,7 @@ test('a player who does not answer forfeits the matchup', async (t) => {
 });
 
 test('last place writes the final prompt only; an empty prompt falls back to a stock one', () => {
-  const { Room } = require('../server/game');
+  const { Room } = require('../server/games/zinger/game');
   const setup = () => {
     const room = new Room('TEST', () => {});
     const players = ['a', 'b', 'c', 'd'].map((n) => {
@@ -220,7 +220,7 @@ test('last place writes the final prompt only; an empty prompt falls back to a s
 });
 
 test('rooms hold up to 12 players and a full 12-player round pairs everyone twice', () => {
-  const { Room, MAX_PLAYERS } = require('../server/game');
+  const { Room, MAX_PLAYERS } = require('../server/games/zinger/game');
   assert.equal(MAX_PLAYERS, 12);
   const room = new Room('TEST', () => {});
   const players = [];
@@ -240,4 +240,29 @@ test('rooms hold up to 12 players and a full 12-player round pairs everyone twic
   assert.equal(room.matchups.length, 12);
   for (const p of players) assert.equal(room.matchups.filter((m) => m.playerIds.includes(p.id)).length, 2);
   room.destroy();
+});
+
+test('menu, game pages and short links are served', async (t) => {
+  const { server, io, url } = await startServer();
+  t.after(() => { io.close(); server.close(); });
+
+  const menu = await fetch(`${url}/`);
+  assert.equal(menu.status, 200);
+  assert.match(await menu.text(), /Party Games/);
+  for (const p of ['/zinger', '/zinger/', '/zinger/host', '/zinger/play', '/zinger/host.js', '/zinger/play.js', '/undercover', '/undercover/host', '/undercover/play', '/undercover/host.js', '/undercover/play.js', '/sketchy', '/sketchy/host', '/sketchy/play', '/sketchy/canvas.js', '/sketchy/host.js', '/sketchy/play.js', '/js/menu.js', '/js/common.js']) {
+    const res = await fetch(url + p);
+    assert.equal(res.status, 200, p);
+  }
+  // /play sends a code to whichever game owns it, or back to the menu if there's no such room.
+  const missing = await fetch(`${url}/play?code=ABCD`, { redirect: 'manual' });
+  assert.equal(missing.status, 302);
+  assert.equal(missing.headers.get('location'), '/?missing=ABCD');
+  const host = connect(url, { transports: ['websocket'], forceNew: true });
+  t.after(() => host.close());
+  const { code } = await call(host, 'host:create', { game: 'zinger' });
+  const play = await fetch(`${url}/play?code=${code.toLowerCase()}`, { redirect: 'manual' });
+  assert.equal(play.headers.get('location'), `/zinger/play?code=${code}`);
+  const lookup = await (await fetch(`${url}/api/rooms/${code}`)).json();
+  assert.equal(lookup.game, 'zinger');
+  assert.equal((await fetch(`${url}/host`, { redirect: 'manual' })).headers.get('location'), '/');
 });

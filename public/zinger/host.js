@@ -8,7 +8,7 @@
   connectionBanner(socket);
 
   const create = () =>
-    socket.emit('host:create', null, (res) => {
+    socket.emit('host:create', { game: 'zinger' }, (res) => {
       if (res?.ok) sessionStorage.setItem(SESSION_KEY, JSON.stringify({ code: res.code, hostToken: res.hostToken }));
       else app.replaceChildren(h('div', { class: 'screen' }, h('p', { class: 'headline', text: res?.error || 'Could not create a room.' })));
     });
@@ -16,7 +16,7 @@
   socket.on('connect', () => {
     let saved = null;
     try { saved = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null'); } catch {}
-    if (saved) socket.emit('host:resume', saved, (res) => { if (!res?.ok) { sessionStorage.removeItem(SESSION_KEY); create(); } });
+    if (saved) socket.emit('host:resume', { ...saved, game: 'zinger' }, (res) => { if (!res?.ok) { sessionStorage.removeItem(SESSION_KEY); create(); } });
     else create();
   });
 
@@ -35,7 +35,7 @@
   function top(s) {
     return h('header', { class: 'host-top' },
       h('h1', { class: 'logo small', text: 'Zinger!' }),
-      s.phase !== 'lobby' && h('div', { class: 'muted', text: s.round ? `Round ${s.round} of ${s.rounds}` : '' }),
+      s.phase !== 'lobby' && h('div', { class: 'muted', text: s.phase === 'writing' ? 'Final round up next' : s.round ? `Round ${s.round} of ${s.rounds}` : '' }),
       s.phase !== 'lobby' && h('div', { class: 'code-pill', text: `${joinHost()}  ·  ${s.code}` })
     );
   }
@@ -83,8 +83,8 @@
       if (!w) return h('div');
       return h('div', { class: 'stagger', style: { display: 'flex', 'flex-direction': 'column', gap: '3vh', 'align-items': 'center' } },
         h('div', { class: 'crown', text: '✍️' }),
-        h('p', { class: 'headline' }, h('span', { class: 'chip big', style: { '--c': w.color }, text: w.name }), ' is in last place…'),
-        h('p', { class: 'subline', text: 'so they get to write the FINAL prompt everyone will answer!' }),
+        h('p', { class: 'headline' }, h('span', { class: 'chip big', style: { '--c': w.color }, text: w.name }), ' is writing the final question…'),
+        h('p', { class: 'subline', text: 'They’re in last place, so they get to create the prompt everyone answers in the final round!' }),
         h('span', { class: 'timer', 'data-timer': '' })
       );
     },
@@ -211,6 +211,7 @@
 
   function render(s) {
     const key = [s.code, s.phase, s.round, s.matchup?.index ?? ''].join(':');
+    if (!screens[s.phase] && reloadForUnknownPhase(s.phase)) return;
     const screen = (screens[s.phase] || (() => h('div')))(s);
     const wrap = h('main', { class: `screen${key !== lastKey ? ' enter' : ''}` }, screen);
     lastKey = key;

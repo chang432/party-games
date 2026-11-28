@@ -5,7 +5,15 @@ const path = require('path');
 const express = require('express');
 const QRCode = require('qrcode');
 const { Server } = require('socket.io');
-const { Room, makeCode } = require('./game');
+const { makeCode } = require('./room');
+
+// Every game: its Room class lives in server/games/<slug>/game.js, its pages in public/<slug>/.
+const GAMES = {
+  zinger: require('./games/zinger/game').Room,
+  undercover: require('./games/undercover/game').Room,
+  sketchy: require('./games/sketchy/game').Room
+};
+const DEFAULT_GAME = 'zinger'; // older Zinger pages create rooms without naming a game
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const MAX_ROOMS = Number(process.env.MAX_ROOMS) || 500;
@@ -24,7 +32,7 @@ function createServer() {
     pingTimeout: 20000
   });
 
-  /** @type {Map<string, Room>} */
+  /** @type {Map<string, import('./room').BaseRoom>} */
   const rooms = new Map();
   const emit = (socketId, event, payload) => io.to(socketId).emit(event, payload);
 
@@ -32,11 +40,22 @@ function createServer() {
 
   app.get('/healthz', (_req, res) => res.json({ ok: true, rooms: rooms.size }));
 
+  const normCode = (value) => String(value ?? '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
+  const playPath = (room) => `/${room.game}/play?code=${room.code}`;
+
+  // Which game a room code belongs to (used by the menu's "Got a room code?" box).
+  app.get('/api/rooms/:code', (req, res) => {
+    const room = rooms.get(normCode(req.params.code));
+    if (!room) return res.status(404).json({ ok: false });
+    res.json({ ok: true, game: room.game, play: playPath(room) });
+  });
+
   app.get('/api/qr/:code', async (req, res) => {
-    const code = String(req.params.code).toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
+    const code = normCode(req.params.code);
+    const room = rooms.get(code);
     const base = (process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
     try {
-      const svg = await QRCode.toString(`${base}/play?code=${code}`, {
+      const svg = await QRCode.toString(`${base}${room ? playPath(room) : `/play?code=${code}`}`, {
         type: 'svg',
         margin: 1,
         errorCorrectionLevel: 'M',
@@ -48,9 +67,21 @@ function createServer() {
     }
   });
 
-  app.get('/host', (_req, res) => res.sendFile(path.join(PUBLIC_DIR, 'host.html')));
-  app.get('/play', (_req, res) => res.sendFile(path.join(PUBLIC_DIR, 'play.html')));
-  app.use(express.static(PUBLIC_DIR, { extensions: ['html'], maxAge: '1h' }));
+  // Always revalidate pages and scripts (cheap 304s via ETag). With a long max-age, phones and
+  // the TV keep running old JS after a deploy and don't recognise new game phases.
+  const noCache = (res) => res.setHeader('Cache-Control', 'no-cache');
+  // The one short, typeable join link the TV shows for every game: sends the phone to the
+  // game that owns the code, or back to the menu's code box if there's no such room.
+  app.get('/play', (req, res) => {
+    const code = normCode(req.query.code);
+    const room = rooms.get(code);
+    if (room) return res.redirect(302, playPath(room));
+    res.redirect(302, code ? `/?missing=${code}` : '/#join');
+  });
+  app.get('/host', (_req, res) => res.redirect(302, '/'));
+
+  // / is the games menu (public/index.html); each game lives in its own folder (public/zinger/…).
+  app.use(express.static(PUBLIC_DIR, { extensions: ['html'], setHeaders: noCache }));
 
   // ---------- sockets ----------
 
@@ -59,25 +90,30 @@ function createServer() {
     const roomOf = () => rooms.get(socket.data.code);
     const playerOf = () => roomOf()?.players.get(socket.data.playerId);
 
-    socket.on('host:create', (_payload, cb) => {
+    socket.on('host:create', (payload, cb) => {
       if (socket.data.role) return reply(cb, { ok: false, error: 'Already in a room.' });
       if (rooms.size >= MAX_ROOMS) return reply(cb, { ok: false, error: 'Server is busy, try again soon.' });
-      const room = new Room(makeCode(rooms), emit);
+      const RoomClass = GAMES[payload?.game ?? DEFAULT_GAME];
+      if (!RoomClass) return reply(cb, { ok: false, error: 'Unknown game.' });
+      const room = new RoomClass(makeCode(rooms), emit);
       rooms.set(room.code, room);
       room.hostSocketId = socket.id;
       socket.data = { role: 'host', code: room.code };
       reply(cb, { ok: true, code: room.code, hostToken: room.hostToken });
       room.broadcast();
+      room.onHostAttached();
     });
 
     socket.on('host:resume', (payload, cb) => {
       const room = rooms.get(String(payload?.code || '').toUpperCase());
       if (!room || room.hostToken !== payload?.hostToken) return reply(cb, { ok: false });
+      if (room.game !== (payload?.game ?? DEFAULT_GAME)) return reply(cb, { ok: false });
       room.hostSocketId = socket.id;
       socket.data = { role: 'host', code: room.code };
       room.touch();
       reply(cb, { ok: true, code: room.code, hostToken: room.hostToken });
       room.broadcast();
+      room.onHostAttached();
     });
 
     socket.on('player:join', (payload, cb) => {
@@ -85,6 +121,10 @@ function createServer() {
       const room = rooms.get(code);
       if (!room) return reply(cb, { ok: false, error: `No room with code ${code || '?'}.` });
       if (socket.data.role === 'host') return reply(cb, { ok: false, error: 'This screen is the host.' });
+      // A code for a different game: tell the page where that room lives.
+      if (payload?.game && payload.game !== room.game) {
+        return reply(cb, { ok: false, error: 'That code is for a different game.', redirect: playPath(room) });
+      }
       const { player, error } = room.join(payload?.name, typeof payload?.token === 'string' ? payload.token : null);
       if (error) return reply(cb, { ok: false, error });
       socket.data = { role: 'player', code: room.code, playerId: player.id };
@@ -106,28 +146,27 @@ function createServer() {
       reply(cb, { ok: Boolean(room?.start()) });
     });
 
+    socket.on('game:settings', (payload, cb) => {
+      const room = canControl();
+      reply(cb, { ok: Boolean(room?.updateSettings(payload)) });
+    });
+
     socket.on('game:again', (_p, cb) => {
       const room = canControl();
       reply(cb, { ok: Boolean(room?.backToLobby()) });
     });
 
-    socket.on('player:answer', (payload, cb) => {
+    // Every other player:* event is game-specific (player:answer, player:clue, player:vote, …)
+    // and goes to the room's handleAction. Handlers return a bool or { ok, error }.
+    socket.onAny((event, ...args) => {
+      if (!event.startsWith('player:') || event === 'player:join') return;
+      const cb = typeof args.at(-1) === 'function' ? args.at(-1) : null;
+      const payload = typeof args[0] === 'function' ? undefined : args[0];
       const room = roomOf();
       const player = playerOf();
-      reply(cb, { ok: Boolean(room && player && room.submitAnswer(player, payload?.matchupId, payload?.text)) });
-    });
-
-    // Last-place player writes the final round's prompt. An empty prompt means "use a regular one".
-    socket.on('player:prompt', (payload, cb) => {
-      const room = roomOf();
-      const player = playerOf();
-      reply(cb, { ok: Boolean(room && player && room.submitPrompt(player, payload?.prompt)) });
-    });
-
-    socket.on('player:vote', (payload, cb) => {
-      const room = roomOf();
-      const player = playerOf();
-      reply(cb, { ok: Boolean(room && player && room.submitVote(player, payload?.matchupId, payload?.option)) });
+      if (!room || !player) return reply(cb, { ok: false });
+      const result = room.handleAction(event, player, payload);
+      reply(cb, result && typeof result === 'object' ? result : { ok: Boolean(result) });
     });
 
     socket.on('disconnect', () => {
@@ -165,7 +204,7 @@ function createServer() {
 if (require.main === module) {
   const port = Number(process.env.PORT) || 3000;
   const { server, io } = createServer();
-  server.listen(port, () => console.log(`Zinger listening on http://localhost:${port}`));
+  server.listen(port, () => console.log(`Party games listening on http://localhost:${port}`));
   const shutdown = () => {
     io.close();
     server.close(() => process.exit(0));

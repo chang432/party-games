@@ -1,15 +1,48 @@
-# Zinger!
+# Party Games
 
-A party game of quick comebacks for 3–12 players. One screen (TV or laptop) hosts. Everyone else joins on their phone by scanning a QR code or typing a 4-letter room code.
+Phone-controlled party games for 2–12 players. One screen (TV or laptop) hosts, and everyone else joins on their phone by scanning a QR code or typing a 4-letter room code at `/play`. The site opens on a games menu.
 
-## How a game works
+- **Zinger!**: answer silly prompts and vote for the funniest comeback.
+- **Undercover**: everyone shares a secret word except one player. Give clues, then find the odd one out.
+- **Sketchy**: one player draws a secret word on their phone, live on the big screen, while everyone else races to guess it.
 
-1. Open `/host` on the big screen. It creates a room and shows the code and a QR code.
+## Zinger!
+
+1. Open the site on the big screen and pick **Zinger!** from the games menu, or go straight to `/zinger/host`. It creates a room and shows the code and a QR code.
 2. Players scan the code, or go to `/play` and enter the code and a name. The first player is the ★ VIP and can start the game from their phone (the host screen can too).
 3. **Rounds 1 & 2:** each player gets two prompts, and each prompt goes to two players. The answers then go head-to-head on the big screen, and everyone else votes on their phone. Each vote is worth 100 points in round 1 and 200 in round 2. Taking every vote (with at least 2 voters) earns a **ZINGER!** sweep bonus. If you don't answer, your opponent wins by default.
    **Before the final round:** the player in last place (ties broken at random) gets 60 seconds to write the final prompt on their phone. If they tap "Just use a regular prompt", or time runs out, a stock prompt is used instead. Everyone answers it, the writer included, and it's credited on screen ("✍️ by NAME").
 4. **Final round:** everyone answers the same prompt and votes for their favorite (you can't vote for your own). Each vote is worth 300 points.
 5. The scoreboard is shown and the winner is crowned. **Play again** keeps everyone in the room.
+
+## Undercover
+
+1. Open **Undercover** from the menu (or `/undercover/host`). Players join the same way as Zinger.
+2. Each phone shows a secret word. Everyone has the same word except one random player, who gets a similar word (e.g. *Coffee* vs *Tea*). **Nobody is told their role**, so the undercover has to work it out from the clues.
+3. **Clues:** players take turns, in a fixed seating order, typing a **one-word** clue (45 seconds each). The clue can't be your secret word or contain it. The TV shows every clue so far in a table, one row per player and one column per round. The first speaker moves one seat each round.
+4. **Vote:** everyone still in votes for who they think is undercover, or **skips**.
+   - A **strict majority** of the players still in is needed to vote someone out. Otherwise there's another round of clues.
+   - If the undercover is voted out, the **civilians win** (+1 point each).
+   - If a civilian is voted out, they're out and play continues. If only 2 players remain, or the undercover survives 6 rounds, the **undercover wins** (+3 points).
+5. Both words are revealed at the end. **Play again** deals a new word pair, and points carry over between games.
+
+Word pairs are in `server/games/undercover/words.js`.
+
+## Sketchy
+
+1. Open **Sketchy** from the menu (or `/sketchy/host`) and pick **1, 2 or 3 rounds** in the lobby. Each round, everyone draws once. 2–12 players.
+2. **Your turn:** pick one of 3 words within 15 seconds (or one is picked for you), then draw it on your phone for 80 seconds. You have 12 colours, 3 brush sizes, an eraser, Undo and Clear. The drawing appears live on the TV and on everyone's phone.
+3. **Everyone else** types guesses on their phone. Guesses ignore case, spaces and accents.
+   - Wrong guesses appear in the feed on the TV.
+   - A guess **one letter off** gets a private "so close!" and is not shown to anyone else, since it would give the word away.
+   - A correct guess scores **50–300 points**, more the faster you are. You then see the word, and your phone stops taking guesses.
+   - The drawer gets **+50 for every player who guesses it**.
+4. **Hints:** the blanks show the word's length. One letter is revealed at the halfway point, and another at 75% (for longer words).
+5. The turn ends when time runs out or everyone has guessed, and the TV reveals the word and the points. If a drawer disconnects, they get 10 seconds to come back before their turn is skipped. A refresh or screen lock doesn't cost them the turn.
+
+Words are in `server/games/sketchy/words.js`.
+
+## All games
 
 Phones that drop connection (screen lock, wifi) rejoin automatically: each device keeps a token in `localStorage`. The host screen can also be refreshed safely.
 
@@ -21,11 +54,11 @@ npm run dev        # http://localhost:3000
 npm test           # plays full simulated games against a real server
 ```
 
-To test with phones on your wifi, open the host page using your computer's LAN IP (e.g. `http://192.168.1.20:3000/host`), so the QR code points somewhere the phones can reach.
+To test with phones on your wifi, open the host page using your computer's LAN IP (e.g. `http://192.168.1.20:3000`), so the QR code points somewhere the phones can reach.
 
 `TIME_SCALE=0.2 npm run dev` speeds up every timer, which is handy for trying things out.
 
-Prompts are in `server/prompts.js`. Add as many as you like.
+Zinger prompts are in `server/games/zinger/prompts.js`, Undercover word pairs in `server/games/undercover/words.js`, and Sketchy words in `server/games/sketchy/words.js`. Add as many as you like.
 
 ## Deploy to an OVH VPS (GitHub Actions)
 
@@ -81,11 +114,22 @@ Push to `main` (or run the workflow manually from the Actions tab). Then open `h
 ## Layout
 
 ```
-server/index.js    Express + Socket.IO server, QR endpoint, room housekeeping
-server/game.js     Room state machine: lobby → intro → answering → voting → reveal → scores → end
-server/prompts.js  Prompt list
-public/            Landing page, host screen, phone controller (plain JS, no build step)
-test/              End-to-end tests that play full games with simulated players
+server/index.js              Express + Socket.IO server, game registry, /play routing, QR codes, housekeeping
+server/room.js               BaseRoom shared by every game: codes, joining/reconnecting, VIP, timers
+server/games/zinger/         Zinger rules (lobby → intro → answering → voting → reveal → scores → writing → end) + prompts
+server/games/undercover/     Undercover rules (lobby → reveal → clues → voting → voteResult → … → end) + word pairs
+server/games/sketchy/        Sketchy rules (lobby → choosing → drawing → turnEnd → … → end), stroke relay + words
+public/index.html            Games menu (games are listed in public/js/menu.js)
+public/zinger/, undercover/, sketchy/
+                             Each game's landing page, host screen and phone controller (plain JS, no build step);
+                             sketchy/canvas.js renders strokes and captures touch drawing
+public/css, js/              Styles and DOM helpers shared by every game
+test/                        Unit + end-to-end tests that play full games with simulated players
+
+Adding a game:
+1. Write server/games/<slug>/game.js (a Room extending BaseRoom).
+2. Register it in GAMES in server/index.js.
+3. Add public/<slug>/ pages and an entry in public/js/menu.js.
 ```
 
 Game state lives in memory, so restarting the container (including during a deploy) ends any games in progress.

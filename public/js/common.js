@@ -46,3 +46,12 @@ window.connectionBanner = function connectionBanner(socket) {
   socket.on('disconnect', () => { banner.hidden = false; });
   socket.on('connect', () => { banner.hidden = true; });
 };
+
+// A phase this page doesn't know means the server was updated under us: reload once to get fresh JS.
+window.reloadForUnknownPhase = function reloadForUnknownPhase(phase) {
+  const key = `zinger-reloaded-for-${phase}`;
+  if (sessionStorage.getItem(key)) return false;
+  sessionStorage.setItem(key, '1');
+  location.reload();
+  return true;
+};

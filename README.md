@@ -5,6 +5,7 @@ Phone-controlled party games for 2–12 players. One screen (TV or laptop) hosts
 - **Zinger!**: answer silly prompts and vote for the funniest comeback.
 - **Undercover**: everyone shares a secret word except one player. Give clues, then find the odd one out.
 - **Sketchy**: one player draws a secret word on their phone, live on the big screen, while everyone else races to guess it.
+- **Turn-Based Soccer**: two teams of pucks and a ball. Everyone aims on their phone, then all the moves play out at once.
 
 ## Zinger!
 
@@ -41,6 +42,15 @@ Word pairs are in `server/games/undercover/words.js`.
 5. The turn ends when time runs out or everyone has guessed, and the TV reveals the word and the points. If a drawer disconnects, they get 10 seconds to come back before their turn is skipped. A refresh or screen lock doesn't cost them the turn.
 
 Words are in `server/games/sketchy/words.js`.
+
+## Turn-Based Soccer
+
+1. Open **Turn-Based Soccer** from the menu (or `/soccer/host`). Players join **Red** or **Blue** (new players go to the smaller team) and can switch on their phone. The TV can **shuffle teams** and pick **first to 1, 3 or 5** goals (default 3). 2–12 players, at least one per team.
+2. **Each turn (30 s):** your phone shows the pitch turned so your team always attacks **up the screen**. Drag anywhere to aim: the arrow is your direction, its length is your power, and the dashed circle is where you'll stop if nothing's in the way. Tap **Lock in move** (or **Stay put**). You can see your teammates' planned arrows, but not the other team's.
+3. When everyone connected has locked in (or time runs out, in which case you stay put), the TV flashes everyone's arrows and then plays all the moves at once. Pucks bounce off each other, the walls and the posts. The ball is lighter and rolls further.
+4. **Goal:** when the ball crosses the goal line. The last player to touch it gets the credit, and own goals count for the other team. Everyone resets to kickoff positions. First team to the target wins.
+
+The physics is in `server/games/soccer/physics.js`. It runs on the server and is deterministic, and the TV and phones replay the recorded frames.
 
 ## All games
 
@@ -119,10 +129,12 @@ server/room.js               BaseRoom shared by every game: codes, joining/recon
 server/games/zinger/         Zinger rules (lobby → intro → answering → voting → reveal → scores → writing → end) + prompts
 server/games/undercover/     Undercover rules (lobby → reveal → clues → voting → voteResult → … → end) + word pairs
 server/games/sketchy/        Sketchy rules (lobby → choosing → drawing → turnEnd → … → end), stroke relay + words
+server/games/soccer/         Turn-Based Soccer rules (lobby → kickoff → planning ⇄ playing → goal → … → end) + puck physics
 public/index.html            Games menu (games are listed in public/js/menu.js)
-public/zinger/, undercover/, sketchy/
+public/zinger/, undercover/, sketchy/, soccer/
                              Each game's landing page, host screen and phone controller (plain JS, no build step);
-                             sketchy/canvas.js renders strokes and captures touch drawing
+                             sketchy/canvas.js renders strokes and captures touch drawing;
+                             soccer/pitch.js draws the pitch (landscape on TV, rotated on phones) and plays replays
 public/css, js/              Styles and DOM helpers shared by every game
 test/                        Unit + end-to-end tests that play full games with simulated players
 

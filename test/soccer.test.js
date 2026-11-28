@@ -1,0 +1,206 @@
+'use strict';
+
+process.env.TIME_SCALE = '0.01'; // must be set before the game modules load
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { io: connect } = require('socket.io-client');
+const { createServer } = require('../server/index');
+const { Room } = require('../server/games/soccer/game');
+const { simulate, formation, launchSpeed, stoppingDistance, FIELD, PUCK_R, MAX_TRAVEL } = require('../server/games/soccer/physics');
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const rooms = [];
+test.after(() => rooms.forEach((r) => r.destroy()));
+
+function setup(names = ['a', 'b', 'c', 'd'], { goals = 1 } = {}) {
+  const room = new Room('TEST', () => {});
+  rooms.push(room);
+  const players = names.map((n) => {
+    const { player } = room.join(n);
+    room.attach(player, `sock-${n}`);
+    return player;
+  });
+  room.updateSettings({ goals });
+  return { room, players };
+}
+
+function startPlanning(room) {
+  assert.ok(room.start());
+  assert.equal(room.phase, 'kickoff');
+  room.clearTimer();
+  room.beginPlanning();
+  assert.equal(room.phase, 'planning');
+}
+
+test('physics: power maps to how far a puck travels on its own', () => {
+  const d = stoppingDistance(launchSpeed(1), 700);
+  assert.ok(Math.abs(d - MAX_TRAVEL) < 8, `full power goes ~${MAX_TRAVEL} (got ${d})`);
+  const r = simulate([{ id: 'a', team: 'L', x: 200, y: 100, angle: 0, power: 0.5 }], { x: 500, y: 500 });
+  assert.ok(Math.abs(r.pucks[0].x - (200 + MAX_TRAVEL / 2)) < 10);
+  assert.equal(r.goal, null);
+  assert.equal(r.frames.at(-1).length, 4);
+});
+
+test('physics: hitting the ball into the goal scores and credits the shooter', () => {
+  const r = simulate([{ id: 'a', team: 'L', x: 760, y: 300, angle: 0, power: 1 }], { x: 820, y: 300 });
+  assert.deepEqual({ team: r.goal.team, scorerId: r.goal.scorerId, ownGoal: r.goal.ownGoal }, { team: 'L', scorerId: 'a', ownGoal: false });
+  assert.ok(r.goal.frame > 0 && r.goal.frame < r.frames.length);
+
+  const own = simulate([{ id: 'b', team: 'R', x: 860, y: 300, angle: 0, power: 1 }], { x: 920, y: 300 });
+  assert.equal(own.goal.team, 'L');
+  assert.equal(own.goal.ownGoal, true);
+});
+
+test('physics: the ball bounces off the side walls, pucks never go into the goal', () => {
+  const wide = simulate([{ id: 'a', team: 'L', x: 760, y: 80, angle: 0, power: 1 }], { x: 820, y: 80 });
+  assert.equal(wide.goal, null, 'a shot outside the goal mouth bounces back');
+  assert.ok(wide.ball.x <= FIELD.w);
+  const keeper = simulate([{ id: 'a', team: 'R', x: 900, y: 300, angle: 0, power: 1 }], { x: 100, y: 100 });
+  assert.ok(keeper.pucks[0].x <= FIELD.w - PUCK_R + 0.01);
+});
+
+test('physics: formations stay in their own half without overlapping', () => {
+  for (let n = 1; n <= 11; n++) {
+    for (const team of ['L', 'R']) {
+      const spots = formation(n, team);
+      assert.equal(spots.length, n);
+      for (const s of spots) assert.ok(team === 'L' ? s.x < FIELD.w / 2 : s.x > FIELD.w / 2);
+      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+        assert.ok(Math.hypot(spots[i].x - spots[j].x, spots[i].y - spots[j].y) > PUCK_R * 2, `n=${n}`);
+      }
+    }
+  }
+});
+
+test('lobby: players are balanced across teams, can switch, and both teams need someone', () => {
+  const { room, players } = setup(['a', 'b', 'c']);
+  assert.deepEqual(players.map((p) => p.team), ['L', 'R', 'L']);
+  assert.ok(room.setTeam(players[1], 'L'));
+  assert.equal(room.canStart, false);
+  assert.equal(room.start(), false, 'cannot start with an empty team');
+  assert.equal(room.setTeam(players[1], 'X'), false);
+  assert.ok(room.updateSettings({ shuffle: true }));
+  const teams = players.map((p) => p.team).sort().join('');
+  assert.equal(teams, 'LLR');
+  assert.ok(room.canStart);
+  room.destroy();
+});
+
+test('a turn: moves are validated, teammates see each other’s plans, opponents don’t', () => {
+  const { room, players } = setup();
+  const [a, b, c] = players; // a, c are L; b is R
+  startPlanning(room);
+  assert.equal(room.hostView().pucks.length, 4);
+  assert.equal(room.setMove(a, { angle: 0, power: 2 }).ok, false);
+  assert.equal(room.setMove(a, { angle: 'x', power: 0.5 }).ok, false);
+  assert.ok(room.setMove(a, { angle: 0.5, power: 0.5 }).ok);
+  assert.equal(room.playerView(c).teamMoves.length, 1, 'teammate sees the plan');
+  assert.equal(room.playerView(b).teamMoves.length, 0, 'opponent does not');
+  assert.ok(!('moves' in room.hostView()));
+  assert.equal(room.hostView().players.find((p) => p.id === a.id).ready, true);
+  room.destroy();
+});
+
+test('a turn plays out once everyone connected has locked in; a no-show stays put', () => {
+  const { room, players } = setup();
+  const [a, b, c, d] = players;
+  startPlanning(room);
+  const before = { ...room.pos.get(d.id) };
+  room.detach(d, 'sock-d');
+  room.setMove(a, { angle: 0, power: 0.3 });
+  room.setMove(b, { angle: Math.PI, power: 0.3 });
+  assert.equal(room.phase, 'planning');
+  room.setMove(c, { angle: 0, power: 0 });
+  assert.equal(room.phase, 'playing');
+  const v = room.hostView();
+  assert.equal(v.replay.ids.length, 4);
+  assert.ok(v.replay.frames.length > 1);
+  room.clearTimer();
+  room.afterReplay();
+  assert.equal(room.phase, 'planning');
+  assert.equal(room.turn, 2);
+  assert.deepEqual(room.pos.get(d.id), before);
+
+  // Everyone gone: the turn timer runs out but the game waits instead of looping.
+  for (const p of [a, b, c]) room.detach(p, `sock-${p.name.toLowerCase()}`);
+  room.playTurn();
+  assert.equal(room.phase, 'planning');
+  assert.equal(room.remaining, null, 'paused');
+  room.attach(a, 'sock-a2');
+  assert.ok(room.remaining > 0, 'resumes when someone is back');
+  room.destroy();
+});
+
+test('a goal scores for the team, resets to kickoff, and first to N wins', () => {
+  const { room, players } = setup(['a', 'b'], { goals: 2 });
+  const [a, b] = players;
+  startPlanning(room);
+  const shoot = () => {
+    room.pos.set(a.id, { x: 760, y: 300 });
+    room.ball = { x: 820, y: 300 };
+    room.setMove(a, { angle: 0, power: 1 });
+    room.setMove(b, { angle: 0, power: 0 });
+    assert.equal(room.phase, 'playing');
+    room.clearTimer();
+    room.afterReplay();
+  };
+  shoot();
+  assert.equal(room.phase, 'goal');
+  assert.deepEqual(room.score, { L: 1, R: 0 });
+  assert.equal(room.hostView().lastGoal.scorerId, a.id);
+  assert.equal(a.goals, 1);
+  room.clearTimer();
+  room.placeForKickoff();
+  room.beginPlanning();
+  assert.deepEqual(room.ball, { x: FIELD.w / 2, y: FIELD.h / 2 });
+  shoot();
+  assert.equal(room.score.L, 2);
+  room.clearTimer();
+  room.endGame('L');
+  assert.equal(room.phase, 'end');
+  assert.equal(room.hostView().winner, 'L');
+  assert.ok(room.backToLobby());
+  assert.deepEqual(room.score, { L: 0, R: 0 });
+  room.destroy();
+});
+
+test('sockets: full game over the wire with the timers running', async () => {
+  const { server, io } = createServer();
+  await new Promise((r) => server.listen(0, r));
+  const url = `http://localhost:${server.address().port}`;
+  const call = (sock, event, payload) => new Promise((resolve) => sock.emit(event, payload, resolve));
+  const host = connect(url);
+  const created = await call(host, 'host:create', { game: 'soccer' });
+  assert.ok(created.ok);
+  const phones = [connect(url), connect(url)];
+  const states = phones.map(() => null);
+  phones.forEach((s, i) => s.on('state', (st) => { states[i] = st; }));
+  const joined = [];
+  for (const [i, s] of phones.entries()) joined.push(await call(s, 'player:join', { code: created.code, name: `p${i}`, game: 'soccer' }));
+  assert.ok(joined.every((j) => j.ok));
+  const stray = connect(url);
+  const wrong = await call(stray, 'player:join', { code: created.code, name: 'x', game: 'sketchy' });
+  assert.equal(wrong.redirect, `/soccer/play?code=${created.code}`);
+
+  assert.ok((await call(phones[0], 'game:settings', { goals: 1 })).ok);
+  assert.ok((await call(phones[0], 'game:start')).ok);
+  for (let i = 0; i < 100 && states[0]?.phase !== 'planning'; i++) await wait(20);
+  assert.equal(states[0].phase, 'planning');
+  assert.equal(states[0].me.team, 'L');
+  const res = await call(phones[0], 'player:move', { angle: 0, power: 0.4 });
+  assert.ok(res.ok);
+  assert.ok((await call(phones[1], 'player:move', { angle: Math.PI, power: 0.4 })).ok);
+  for (let i = 0; i < 100 && states[0]?.phase === 'planning'; i++) await wait(10);
+  assert.ok(['playing', 'planning'].includes(states[0].phase));
+
+  const html = await (await fetch(`${url}/soccer/play`)).text();
+  assert.ok(html.includes('/soccer/pitch.js'));
+  const menu = await (await fetch(`${url}/js/menu.js`)).text();
+  assert.ok(menu.includes("slug: 'soccer'"));
+
+  for (const s of [host, stray, ...phones]) s.close();
+  io.close();
+  server.close();
+});

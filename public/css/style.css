@@ -90,6 +90,7 @@ button, input, textarea { font: inherit; }
   font-size: 1.4rem;
 }
 .timer.urgent { background: var(--hot); animation: pulse 1s infinite; }
+.timer[hidden] { display: none; }
 
 .chip {
   display: inline-flex;
@@ -473,3 +474,44 @@ button, input, textarea { font: inherit; }
 .sk-phone-feed { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.95rem; color: var(--muted); }
 .sk-phone-feed .correct { color: var(--good); }
 .sk-choice { font-size: 1.5rem; text-align: center; text-transform: capitalize; }
+
+/* ---------------- Turn-Based Soccer ---------------- */
+.sc-logo { color: #7bf1a8; text-shadow: 0 6px 0 #1f6b3a, 0 12px 24px rgba(0, 0, 0, 0.35); }
+.logo.small.sc-logo { text-shadow: 0 3px 0 #1f6b3a; }
+
+.sc-pitch { display: block; width: 100%; aspect-ratio: 1100 / 648; border-radius: 18px; touch-action: none; }
+.sc-pitch.portrait { aspect-ratio: 648 / 1100; }
+
+.sc-scorebar { display: flex; align-items: center; gap: 0.6em; font-weight: 900; font-size: 1.6em; }
+.sc-score { background: var(--card); color: var(--card-ink); padding: 0.05em 0.6em; border-radius: 0.4em; font-variant-numeric: tabular-nums; box-shadow: var(--shadow); }
+.sc-team-name { text-transform: uppercase; letter-spacing: 0.05em; }
+
+.host .screen.sc-screen { justify-content: flex-start; gap: 1.5vh; }
+.sc-stage { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 1.5vh; }
+.sc-pitch-wrap { position: relative; width: min(100%, calc((100dvh - 12em) * 1100 / 648)); border-radius: 18px; box-shadow: var(--shadow); }
+.sc-overlay {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.5vh;
+  background: rgba(27, 15, 59, 0.72); border-radius: 18px; padding: 2em; text-align: center;
+}
+.sc-overlay .chip, .sc-line .chip { font-size: 1em; padding: 0.05em 0.5em; vertical-align: middle; margin: 0 0.15em; }
+.sc-goal-word { font-size: 9em; font-weight: 900; line-height: 1; letter-spacing: -0.02em; text-shadow: 0 0.06em 0 #1b0f3b; animation: sc-pop 0.5s cubic-bezier(.2, 1.6, .4, 1) both; }
+@keyframes sc-pop { from { transform: scale(0.3) rotate(-8deg); opacity: 0; } to { transform: none; opacity: 1; } }
+.sc-big-score { font-size: 3em; font-weight: 900; font-variant-numeric: tabular-nums; }
+.sc-line { font-size: 1.4em; font-weight: 800; display: flex; align-items: center; gap: 0.4em; flex-wrap: wrap; justify-content: center; min-height: 1.8em; }
+.sc-line .timer { margin-left: 0.6em; }
+
+.sc-teams { display: grid; grid-template-columns: 1fr 1fr; gap: 1.2em; width: 100%; }
+.sc-teams.end { max-width: 44em; }
+.sc-team-col { display: flex; flex-direction: column; gap: 0.6em; }
+.sc-team-head { font-weight: 900; font-size: 1.5em; color: var(--c); text-transform: uppercase; letter-spacing: 0.05em; }
+
+/* phone */
+.phone .sc-phone-screen { justify-content: flex-start; gap: 0.7rem; }
+.sc-phone-line { text-align: center; font-size: 1.15rem; font-weight: 800; min-height: 1.5em; }
+.sc-phone-pitch { display: flex; justify-content: center; }
+.sc-phone-pitch .sc-pitch { width: auto; height: min(60dvh, calc((min(100vw, 34rem) - 2.2rem) * 1100 / 648)); box-shadow: var(--shadow); }
+.sc-controls { display: grid; grid-template-columns: 1fr 1.6fr; gap: 0.6rem; }
+.sc-controls .btn { padding: 0.8em 0.6em; }
+.sc-controls .btn[hidden] { display: none; }
+.sc-controls:has(#sc-stay[hidden]) { grid-template-columns: 1fr; }
+.sc-mini-score { font-weight: 900; font-size: 1.2rem; font-variant-numeric: tabular-nums; }

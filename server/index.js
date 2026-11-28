@@ -11,7 +11,8 @@ const { makeCode } = require('./room');
 const GAMES = {
   zinger: require('./games/zinger/game').Room,
   undercover: require('./games/undercover/game').Room,
-  sketchy: require('./games/sketchy/game').Room
+  sketchy: require('./games/sketchy/game').Room,
+  soccer: require('./games/soccer/game').Room
 };
 const DEFAULT_GAME = 'zinger'; // older Zinger pages create rooms without naming a game
 

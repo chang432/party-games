@@ -1,0 +1,301 @@
+/* Turn-Based Soccer pitch renderer, shared by the TV and phones.
+   Field units are 1000 × 600 (from the server). The TV draws it landscape; phones turn it
+   so the player's team always attacks towards the top of the screen. */
+(() => {
+  const MX = 50; // margin left/right of the field (room for the goals)
+  const MY = 24;
+
+  function createPitch({ field, teams, names = false }) {
+    const W = field.w;
+    const H = field.h;
+    const canvas = h('canvas', { class: 'sc-pitch' });
+    const ctx = canvas.getContext('2d');
+    let orient = 'land'; // 'land' | 'upL' (team L attacks up) | 'upR'
+    let scene = null;
+    let raf = 0;
+
+    const view = () => (orient === 'land' ? { w: W + 2 * MX, h: H + 2 * MY } : { w: H + 2 * MY, h: W + 2 * MX });
+
+    // field → view units
+    function map(x, y) {
+      if (orient === 'land') return [x + MX, y + MY];
+      if (orient === 'upL') return [y + MY, W - x + MX];
+      return [H - y + MY, x + MX];
+    }
+    function unmap(vx, vy) {
+      if (orient === 'land') return [vx - MX, vy - MY];
+      if (orient === 'upL') return [W + MX - vy, vx - MY];
+      return [vy - MX, H + MY - vx];
+    }
+    function fieldTransform(k) {
+      if (orient === 'land') ctx.setTransform(k, 0, 0, k, MX * k, MY * k);
+      else if (orient === 'upL') ctx.setTransform(0, -k, k, 0, MY * k, (W + MX) * k);
+      else ctx.setTransform(0, k, -k, 0, (H + MY) * k, MX * k);
+    }
+
+    function fit() {
+      const r = canvas.getBoundingClientRect();
+      if (!r.width) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.round(r.width * dpr);
+      const hh = Math.round(r.height * dpr);
+      if (canvas.width !== w || canvas.height !== hh) {
+        canvas.width = w;
+        canvas.height = hh;
+        draw();
+      }
+    }
+    new ResizeObserver(fit).observe(canvas);
+
+    function drawField() {
+      // Surround
+      ctx.fillStyle = '#1f6b3a';
+      ctx.fillRect(-MX, -MY, W + 2 * MX, H + 2 * MY);
+      // Stripes
+      const n = 10;
+      for (let i = 0; i < n; i++) {
+        ctx.fillStyle = i % 2 ? '#2f8f4e' : '#34995a';
+        ctx.fillRect((i * W) / n, 0, W / n + 0.5, H);
+      }
+      // Goals (net), tinted with the colour of the team defending them.
+      for (const side of ['L', 'R']) {
+        const x0 = side === 'L' ? -field.goalDepth : W;
+        ctx.fillStyle = 'rgba(255,255,255,0.18)';
+        ctx.fillRect(x0, field.goalTop, field.goalDepth, field.goalBottom - field.goalTop);
+        ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        for (let y = field.goalTop; y <= field.goalBottom; y += 15) { ctx.moveTo(x0, y); ctx.lineTo(x0 + field.goalDepth, y); }
+        for (let x = x0; x <= x0 + field.goalDepth; x += 10) { ctx.moveTo(x, field.goalTop); ctx.lineTo(x, field.goalBottom); }
+        ctx.stroke();
+        ctx.strokeStyle = teams[side].color;
+        ctx.lineWidth = 6;
+        ctx.strokeRect(x0, field.goalTop, field.goalDepth, field.goalBottom - field.goalTop);
+      }
+      // Lines
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(0, 0, W, H);
+      ctx.beginPath(); ctx.moveTo(W / 2, 0); ctx.lineTo(W / 2, H); ctx.stroke();
+      ctx.beginPath(); ctx.arc(W / 2, H / 2, 80, 0, Math.PI * 2); ctx.stroke();
+      const boxH = 300;
+      const boxW = 130;
+      ctx.strokeRect(0, (H - boxH) / 2, boxW, boxH);
+      ctx.strokeRect(W - boxW, (H - boxH) / 2, boxW, boxH);
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.beginPath(); ctx.arc(W / 2, H / 2, 5, 0, Math.PI * 2); ctx.fill();
+      // Posts
+      ctx.fillStyle = '#fff';
+      for (const [x, y] of [[0, field.goalTop], [0, field.goalBottom], [W, field.goalTop], [W, field.goalBottom]]) {
+        ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    function drawArrow(a) {
+      const len = a.power * field.maxTravel;
+      const tx = a.x + Math.cos(a.angle) * len;
+      const ty = a.y + Math.sin(a.angle) * len;
+      ctx.save();
+      ctx.strokeStyle = a.color;
+      ctx.fillStyle = a.color;
+      ctx.globalAlpha = a.alpha ?? 1;
+      ctx.lineWidth = a.mine ? 7 : 5;
+      ctx.lineCap = 'round';
+      if (a.dashed) ctx.setLineDash([14, 12]);
+      if (len > field.puckR) {
+        ctx.beginPath();
+        ctx.moveTo(a.x + Math.cos(a.angle) * field.puckR, a.y + Math.sin(a.angle) * field.puckR);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        // head
+        const hl = 22;
+        ctx.beginPath();
+        ctx.moveTo(tx + Math.cos(a.angle) * 6, ty + Math.sin(a.angle) * 6);
+        ctx.lineTo(tx - Math.cos(a.angle - 0.5) * hl, ty - Math.sin(a.angle - 0.5) * hl);
+        ctx.lineTo(tx - Math.cos(a.angle + 0.5) * hl, ty - Math.sin(a.angle + 0.5) * hl);
+        ctx.closePath();
+        ctx.fill();
+        // ghost puck where it stops (if nothing gets in the way)
+        if (a.ghost) {
+          ctx.globalAlpha = (a.alpha ?? 1) * 0.6;
+          ctx.lineWidth = 3;
+          ctx.setLineDash([6, 6]);
+          ctx.beginPath(); ctx.arc(tx, ty, field.puckR, 0, Math.PI * 2); ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    function drawPuck(p, k) {
+      ctx.save();
+      ctx.globalAlpha = p.off ? 0.45 : 1;
+      ctx.fillStyle = 'rgba(0,0,0,0.25)';
+      ctx.beginPath(); ctx.arc(p.x + 3, p.y + 5, field.puckR, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = teams[p.team].color;
+      ctx.beginPath(); ctx.arc(p.x, p.y, field.puckR, 0, Math.PI * 2); ctx.fill();
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = 'rgba(27,15,59,0.55)';
+      ctx.stroke();
+      if (p.me) {
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = '#fff';
+        ctx.beginPath(); ctx.arc(p.x, p.y, field.puckR + 7, 0, Math.PI * 2); ctx.stroke();
+      }
+      if (p.active) {
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = '#ffb627';
+        ctx.setLineDash([8, 7]);
+        ctx.beginPath(); ctx.arc(p.x, p.y, field.puckR + 6, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    function drawBall(b) {
+      ctx.fillStyle = 'rgba(0,0,0,0.25)';
+      ctx.beginPath(); ctx.arc(b.x + 2, b.y + 4, field.ballR, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.arc(b.x, b.y, field.ballR, 0, Math.PI * 2); ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#1b0f3b';
+      ctx.stroke();
+      ctx.fillStyle = '#1b0f3b';
+      ctx.beginPath(); ctx.arc(b.x, b.y, field.ballR * 0.35, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Labels are drawn upright whatever the orientation.
+    function drawLabels(pucks, k) {
+      ctx.setTransform(k, 0, 0, k, 0, 0);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const p of pucks) {
+        const [vx, vy] = map(p.x, p.y);
+        ctx.globalAlpha = p.off ? 0.5 : 1;
+        ctx.fillStyle = '#1b0f3b';
+        ctx.font = `900 ${p.initials.length > 1 ? 20 : 24}px ui-rounded, system-ui, sans-serif`;
+        ctx.fillText(p.initials, vx, vy + 1);
+        if (p.ready) {
+          ctx.fillStyle = '#3ddc97';
+          ctx.beginPath(); ctx.arc(vx + 22, vy - 22, 12, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#1b0f3b';
+          ctx.font = '900 16px system-ui, sans-serif';
+          ctx.fillText('✓', vx + 22, vy - 21);
+        }
+        if (names && p.name) {
+          ctx.font = '800 17px ui-rounded, system-ui, sans-serif';
+          const tw = ctx.measureText(p.name).width + 14;
+          ctx.fillStyle = 'rgba(27,15,59,0.7)';
+          ctx.beginPath(); ctx.roundRect(vx - tw / 2, vy + field.puckR + 5, tw, 24, 12); ctx.fill();
+          ctx.fillStyle = '#fff8ec';
+          ctx.fillText(p.name, vx, vy + field.puckR + 18);
+        }
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function draw() {
+      if (!canvas.width) return;
+      const k = canvas.width / view().w;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      fieldTransform(k);
+      drawField();
+      if (!scene) return;
+      for (const a of scene.arrows || []) if (a.under) drawArrow(a);
+      for (const p of scene.pucks) drawPuck(p, k);
+      if (scene.ball) drawBall(scene.ball);
+      for (const a of scene.arrows || []) if (!a.under) drawArrow(a);
+      drawLabels(scene.pucks, k);
+    }
+
+    /**
+     * Play a turn: show everyone's arrows for `reveal` ms, then the recorded frames.
+     * `base` is the scene at the start (puck metadata + positions).
+     */
+    function play(replay, base, revealMs) {
+      stop();
+      const started = performance.now() - (replay.elapsed || 0);
+      const index = new Map(replay.ids.map((id, i) => [id, i]));
+      const arrows = replay.moves.filter((m) => m.power > 0).map((m) => {
+        const p = base.pucks.find((q) => q.id === m.id);
+        return p && { x: p.x, y: p.y, angle: m.angle, power: m.power, color: teams[p.team].color, ghost: false, under: true };
+      }).filter(Boolean);
+      const last = replay.frames.length - 1;
+      const tick = () => {
+        const t = performance.now() - started;
+        if (t < revealMs) {
+          const pulse = 0.6 + 0.4 * Math.sin(t / 120);
+          scene = { ...base, arrows: arrows.map((a) => ({ ...a, alpha: pulse })) };
+        } else {
+          const f = Math.min(last, ((t - revealMs) / 1000) * replay.fps);
+          const i = Math.floor(f);
+          const j = Math.min(last, i + 1);
+          const u = f - i;
+          const A = replay.frames[i];
+          const B = replay.frames[j];
+          const at = (n) => A[n] + (B[n] - A[n]) * u;
+          scene = {
+            ...base,
+            arrows: [],
+            ball: { x: at(0), y: at(1) },
+            pucks: base.pucks.map((p) => {
+              const n = index.get(p.id);
+              return n == null ? p : { ...p, x: at(2 + n * 2), y: at(3 + n * 2) };
+            })
+          };
+          if (f >= last) { draw(); raf = 0; return; }
+        }
+        draw();
+        raf = requestAnimationFrame(tick);
+      };
+      tick();
+    }
+    function stop() {
+      if (raf) cancelAnimationFrame(raf);
+      raf = 0;
+    }
+
+    return {
+      canvas,
+      fit,
+      get orient() { return orient; },
+      setOrient(o) {
+        if (o === orient) return;
+        orient = o;
+        canvas.classList.toggle('portrait', o !== 'land');
+        canvas.width = 0; // force a resize + redraw
+        fit();
+      },
+      /** Show a static scene. Stops any replay. */
+      show(next) { stop(); scene = next; draw(); },
+      play,
+      stop,
+      get playing() { return Boolean(raf); },
+      /** Client coordinates → field units. */
+      toField(clientX, clientY) {
+        const r = canvas.getBoundingClientRect();
+        const v = view();
+        return unmap(((clientX - r.left) / r.width) * v.w, ((clientY - r.top) / r.height) * v.h);
+      }
+    };
+  }
+
+  /** Puck display list from a state message. */
+  function puckScene(s, meId) {
+    const byId = new Map(s.players.map((p) => [p.id, p]));
+    return s.pucks.map((pk) => {
+      const p = byId.get(pk.id);
+      const name = p?.name ?? '?';
+      return {
+        ...pk,
+        name,
+        initials: name.slice(0, 2),
+        me: pk.id === meId,
+        off: p ? !p.connected : true,
+        ready: Boolean(p?.ready)
+      };
+    });
+  }
+
+  window.Pitch = { createPitch, puckScene, REVEAL_MS: 1200 };
+})();

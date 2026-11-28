@@ -27,6 +27,15 @@
       length: '10–25 min',
       color: '#3ddc97',
       emoji: '🎨'
+    },
+    {
+      slug: 'soccer',
+      name: 'Turn-Based Soccer',
+      tagline: 'Two teams of pucks and a ball. Everyone aims on their phone, then all the moves play out at once. First to 3 goals.',
+      players: '2–12 players',
+      length: '10–20 min',
+      color: '#7bf1a8',
+      emoji: '⚽'
     }
   ];
 

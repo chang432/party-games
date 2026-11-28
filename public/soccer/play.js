@@ -1,0 +1,331 @@
+/* Turn-Based Soccer — phone controller: pick a team, then aim your puck each turn. */
+(() => {
+  const socket = io();
+  const app = $('#app');
+  const STORE_KEY = 'soccer-player';
+  const NAME_KEY = 'party-name';
+  connectionBanner(socket);
+
+  const params = new URLSearchParams(location.search);
+  const urlCode = (params.get('code') || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
+
+  let session = null;
+  try { session = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); } catch {}
+  if (urlCode && session && session.code !== urlCode) session = null;
+
+  let state = null;
+  let lastKey = null;
+  let joinError = '';
+  let joining = false;
+  let pitch = null;
+  let aim = null; // { angle, power } being set on this phone
+  let aimTurn = -1;
+  let locked = false;
+  let playingId = null;
+
+  socket.on('connect', () => {
+    if (session) join(session.code, session.name, session.token, true);
+    else if (!state) renderJoin();
+  });
+  socket.on('state', (s) => { state = s; render(); });
+
+  function join(code, name, token, silent) {
+    joining = true;
+    socket.emit('player:join', { code, name, token, game: 'soccer' }, (res) => {
+      joining = false;
+      if (res?.redirect) { location.href = res.redirect; return; }
+      if (res?.ok) {
+        session = { code: res.code, token: res.token, name: res.name };
+        localStorage.setItem(STORE_KEY, JSON.stringify(session));
+        localStorage.setItem(NAME_KEY, res.name);
+        joinError = '';
+        if (urlCode !== res.code) history.replaceState(null, '', `/soccer/play?code=${res.code}`);
+        return;
+      }
+      if (silent) {
+        session = null;
+        localStorage.removeItem(STORE_KEY);
+        joinError = res?.error?.startsWith('No room') ? 'That game has ended. Join a new room!' : res?.error || '';
+      } else {
+        joinError = res?.error || 'Could not join.';
+      }
+      state = null;
+      lastKey = null;
+      renderJoin();
+    });
+  }
+
+  function leave() {
+    localStorage.removeItem(STORE_KEY);
+    location.href = '/soccer/play';
+  }
+
+  function renderJoin() {
+    if ($('#join-form')) {
+      $('#join-error').hidden = !joinError;
+      $('#join-error').textContent = joinError;
+      $('#join-btn').disabled = false;
+      return;
+    }
+    lastKey = 'join';
+    const codeInput = h('input', {
+      class: 'code-input', id: 'code', maxLength: 4, autocomplete: 'off', autocapitalize: 'characters',
+      spellcheck: 'false', placeholder: 'ABCD', value: urlCode || session?.code || ''
+    });
+    const nameInput = h('input', {
+      class: 'name-input', id: 'name', maxLength: 12, autocomplete: 'nickname', autocapitalize: 'characters',
+      placeholder: 'YOUR NAME', value: localStorage.getItem(NAME_KEY) || localStorage.getItem('zinger-name') || ''
+    });
+    codeInput.addEventListener('input', () => { codeInput.value = codeInput.value.toUpperCase().replace(/[^A-Z]/g, ''); });
+    const flag = (input, msg) => {
+      joinError = msg;
+      renderJoin();
+      input.classList.remove('shake'); void input.offsetWidth; input.classList.add('shake');
+      input.focus();
+    };
+    app.replaceChildren(h('form', {
+      id: 'join-form', class: 'screen',
+      onsubmit: (e) => {
+        e.preventDefault();
+        if (joining) return;
+        const code = codeInput.value.trim();
+        const name = nameInput.value.trim();
+        if (code.length !== 4) return flag(codeInput, 'Room codes are 4 letters.');
+        if (!name) return flag(nameInput, 'Pick a name.');
+        $('#join-btn').disabled = true;
+        join(code, name, null, false);
+      }
+    },
+      h('div', { class: 'center' }, h('h1', { class: 'logo sc-logo', text: 'Turn-Based Soccer' })),
+      h('div', { id: 'join-error', class: 'error', hidden: !joinError, text: joinError }),
+      h('div', { class: 'field' }, h('label', { for: 'code', text: 'Room code' }), codeInput),
+      h('div', { class: 'field' }, h('label', { for: 'name', text: 'Name' }), nameInput),
+      h('button', { id: 'join-btn', class: 'btn block', type: 'submit', text: 'Play' })
+    ));
+    (codeInput.value ? nameInput : codeInput).focus();
+  }
+
+  // ---------- pitch + aiming ----------
+
+  function ensurePitch(s) {
+    if (!pitch) {
+      pitch = Pitch.createPitch({ field: s.field, teams: s.teams });
+      let dragging = false;
+      const aimAt = (e) => {
+        const me = state?.pucks.find((p) => p.id === state.me.id);
+        if (!me) return;
+        const [x, y] = pitch.toField(e.clientX, e.clientY);
+        const dx = x - me.x;
+        const dy = y - me.y;
+        const dist = Math.hypot(dx, dy);
+        aim = dist < state.field.puckR * 0.6 ? { angle: 0, power: 0 } : { angle: Math.atan2(dy, dx), power: Math.min(1, dist / state.field.maxTravel) };
+        if (locked) { locked = false; socket.emit('player:unmove'); }
+        drawPlanning();
+        updateControls();
+      };
+      pitch.canvas.addEventListener('pointerdown', (e) => {
+        if (state?.phase !== 'planning') return;
+        e.preventDefault();
+        pitch.canvas.setPointerCapture(e.pointerId);
+        dragging = true;
+        aimAt(e);
+      });
+      pitch.canvas.addEventListener('pointermove', (e) => { if (dragging) { e.preventDefault(); aimAt(e); } });
+      const stopDrag = () => { dragging = false; };
+      pitch.canvas.addEventListener('pointerup', stopDrag);
+      pitch.canvas.addEventListener('pointercancel', stopDrag);
+    }
+    pitch.setOrient(s.me.team === 'L' ? 'upL' : 'upR');
+    return pitch;
+  }
+
+  function planningScene(s) {
+    const pucks = Pitch.puckScene(s, s.me.id);
+    const arrows = [];
+    const team = s.teams[s.me.team];
+    for (const m of s.teamMoves) {
+      const p = pucks.find((q) => q.id === m.id);
+      if (p && m.power > 0) arrows.push({ x: p.x, y: p.y, angle: m.angle, power: m.power, color: team.color, dashed: true, ghost: true, alpha: 0.85 });
+    }
+    const me = pucks.find((p) => p.id === s.me.id);
+    if (me) me.active = !locked;
+    if (me && aim && aim.power > 0) arrows.push({ x: me.x, y: me.y, angle: aim.angle, power: aim.power, color: '#fff8ec', mine: true, ghost: true });
+    return { pucks, ball: s.ball, arrows };
+  }
+  const drawPlanning = () => { if (state?.phase === 'planning') pitch.show(planningScene(state)); };
+
+  function updateControls() {
+    const s = state;
+    const power = $('#sc-power');
+    if (!power || !s) return;
+    power.textContent = !aim ? 'Drag on the pitch to aim' : aim.power === 0 ? 'Staying put' : `Power ${Math.round(aim.power * 100)}%`;
+    const lock = $('#sc-lock');
+    lock.disabled = !aim || locked;
+    lock.textContent = locked ? 'Locked in ✓' : 'Lock in move';
+    const stay = $('#sc-stay');
+    stay.hidden = locked;
+    const others = s.players.filter((p) => p.connected && !p.ready && p.id !== s.me.id).length;
+    $('#sc-wait').textContent = locked
+      ? others ? `Waiting for ${others} more… (drag again to change)` : 'Here we go!'
+      : 'The dashed circle shows where you’ll stop if nothing’s in the way.';
+  }
+
+  function lockIn(move) {
+    aim = move;
+    locked = true;
+    socket.emit('player:move', move, (res) => {
+      if (!res?.ok) { locked = false; updateControls(); }
+    });
+    drawPlanning();
+    updateControls();
+  }
+
+  // ---------- pieces ----------
+
+  function header(s) {
+    const team = s.teams[s.me.team];
+    return h('header', { class: 'phone-top' },
+      h('span', { class: 'chip', style: { '--c': team?.color ?? s.me.color } }, s.me.vip ? '★ ' : '', s.me.name),
+      s.phase !== 'lobby' && h('span', { class: 'sc-mini-score' },
+        h('b', { style: { color: s.teams.L.color }, text: s.score.L }), ' – ', h('b', { style: { color: s.teams.R.color }, text: s.score.R })),
+      h('span', { class: 'timer', 'data-timer': '' })
+    );
+  }
+
+  const screen = (...kids) => h('main', { class: 'screen enter' }, kids);
+  const pitchScreen = (...kids) => h('main', { class: 'screen sc-phone-screen' }, kids);
+
+  function lobbyScreen(s) {
+    const team = s.teams[s.me.team];
+    const other = s.teams[s.me.team === 'L' ? 'R' : 'L'];
+    const count = s.players.filter((p) => p.connected).length;
+    const mates = s.players.filter((p) => p.team === s.me.team && p.id !== s.me.id).map((p) => p.name);
+    return screen(
+      h('div', { class: 'big-emoji', text: '⚽' }),
+      h('h2', { class: 'center' }, 'You’re on ', h('span', { style: { color: team.color }, text: team.name })),
+      h('p', { class: 'center muted', text: mates.length ? `With ${mates.join(', ')}` : 'Just you so far.' }),
+      h('button', { class: 'btn ghost block', text: `Switch to ${other.name}`, onclick: () => socket.emit('player:team', { team: other.key }) }),
+      s.me.vip
+        ? h('button', {
+          class: 'btn block', disabled: !s.canStart,
+          text: count < s.minPlayers ? `Need ${s.minPlayers - count} more` : !s.canStart ? 'Both teams need a player' : 'Kick off!',
+          onclick: (e) => { e.currentTarget.disabled = true; socket.emit('game:start'); }
+        })
+        : h('p', { class: 'center muted', text: 'Waiting for the ★ player to kick off.' }),
+      h('button', { class: 'btn ghost block', text: 'Leave room', onclick: leave })
+    );
+  }
+
+  function kickoffScreen(s) {
+    const team = s.teams[s.me.team];
+    return pitchScreen(
+      h('div', { class: 'sc-phone-line' }, 'You’re ', h('b', { style: { color: team.color }, text: team.name }), ' — attack ⬆ up the screen'),
+      h('div', { class: 'sc-phone-pitch' }, pitch.canvas),
+      h('p', { class: 'center muted', text: 'Your puck has the white ring.' })
+    );
+  }
+
+  function planningScreen(s) {
+    return pitchScreen(
+      h('div', { class: 'sc-phone-line' }, `Turn ${s.turn} · `, h('span', { id: 'sc-power' })),
+      h('div', { class: 'sc-phone-pitch' }, pitch.canvas),
+      h('div', { class: 'sc-controls' },
+        h('button', { id: 'sc-stay', class: 'btn ghost', text: 'Stay put', onclick: () => lockIn({ angle: 0, power: 0 }) }),
+        h('button', { id: 'sc-lock', class: 'btn', text: 'Lock in move', onclick: () => aim && lockIn(aim) })),
+      h('p', { id: 'sc-wait', class: 'center muted' })
+    );
+  }
+
+  function playingScreen() {
+    return pitchScreen(
+      h('div', { class: 'sc-phone-line', text: 'Watch the big screen! 👀' }),
+      h('div', { class: 'sc-phone-pitch' }, pitch.canvas)
+    );
+  }
+
+  function goalScreen(s) {
+    const g = s.lastGoal;
+    const ours = g.team === s.me.team;
+    const scorer = s.players.find((p) => p.id === g.scorerId);
+    const mine = g.scorerId === s.me.id;
+    return screen(
+      h('div', { class: 'big-emoji', text: ours ? '🎉' : '😩' }),
+      h('h2', { class: 'center', style: { color: s.teams[g.team].color }, text: 'GOAL!' }),
+      h('p', { class: 'center', text: mine && g.ownGoal ? 'Oops — own goal!' : mine ? 'You scored!' : scorer ? `${g.ownGoal ? 'Own goal by' : 'Scored by'} ${scorer.name}` : '' }),
+      h('div', { class: 'sc-big-score center' }, `${s.score.L} – ${s.score.R}`)
+    );
+  }
+
+  function endScreen(s) {
+    const won = s.winner === s.me.team;
+    return screen(
+      h('div', { class: 'big-emoji', text: won ? '🏆' : '🥈' }),
+      h('h2', { class: 'center', text: won ? 'Your team wins!' : `${s.teams[s.winner].name} wins` }),
+      h('div', { class: 'sc-big-score center' }, `${s.score.L} – ${s.score.R}`),
+      h('p', { class: 'center muted', text: s.me.goals ? `You scored ${s.me.goals} goal${s.me.goals === 1 ? '' : 's'}.` : 'No goals for you this time.' }),
+      s.me.vip && h('button', { class: 'btn block', text: 'Play again', onclick: () => socket.emit('game:again') }),
+      !s.me.vip && h('p', { class: 'center muted', text: 'The ★ player can start another game.' }),
+      h('button', { class: 'btn ghost block', text: 'Leave room', onclick: leave })
+    );
+  }
+
+  // ---------- render ----------
+
+  function render() {
+    const s = state;
+    if (!s || s.role !== 'player') return;
+    let key;
+    let build;
+    if (s.phase !== 'lobby' && s.phase !== 'end') ensurePitch(s);
+
+    switch (s.phase) {
+      case 'lobby':
+        key = `lobby:${s.me.team}:${s.me.vip}:${s.canStart}:${s.players.map((p) => p.team + p.name).join()}`;
+        build = () => lobbyScreen(s);
+        break;
+      case 'kickoff':
+        key = 'kickoff';
+        build = () => kickoffScreen(s);
+        break;
+      case 'planning':
+        if (aimTurn !== s.turn) { aimTurn = s.turn; aim = s.myMove; locked = Boolean(s.myMove); }
+        if (s.myMove && !locked) { locked = true; aim = s.myMove; }
+        key = `plan:${s.turn}`;
+        build = () => planningScreen(s);
+        break;
+      case 'playing':
+        key = `play:${s.turn}`;
+        build = () => playingScreen(s);
+        break;
+      case 'goal':
+        key = `goal:${s.turn}`;
+        build = () => goalScreen(s);
+        break;
+      case 'end':
+        key = `end:${s.me.vip}`;
+        build = () => endScreen(s);
+        break;
+      default:
+        if (reloadForUnknownPhase(s.phase)) return;
+        key = `unknown:${s.phase}`;
+        build = () => screen(h('h2', { class: 'center', text: 'Hang tight…' }));
+    }
+
+    if (key !== lastKey) {
+      lastKey = key;
+      app.replaceChildren(header(s), build());
+      pitch?.fit();
+    } else {
+      $('.phone-top')?.replaceWith(header(s));
+    }
+    Timer.set(s.phase === 'playing' ? null : s.remaining); // the replay timer isn't a countdown anyone needs
+
+    if (s.phase === 'kickoff') pitch.show({ pucks: Pitch.puckScene(s, s.me.id), ball: s.ball });
+    else if (s.phase === 'planning') { drawPlanning(); updateControls(); }
+    else if (s.phase === 'playing' && s.replay && playingId !== s.replay.id) {
+      playingId = s.replay.id;
+      pitch.play(s.replay, { pucks: Pitch.puckScene(s, s.me.id), ball: s.ball }, Pitch.REVEAL_MS);
+    }
+    if (s.phase !== 'playing') playingId = null;
+  }
+})();

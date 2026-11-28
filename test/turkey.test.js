@@ -261,3 +261,15 @@ test('boosts: the turkey has 3, each makes it faster for a moment, pilgrims have
   room.start();
   assert.equal(room.boostsLeft, 3, 'fresh boosts every round');
 });
+
+test('up to 14 players: everyone gets their own colour and spawn spot', () => {
+  const names = Array.from({ length: 14 }, (_, i) => `p${i}`);
+  const { room, players } = setup(names);
+  assert.equal(players.length, 14);
+  assert.equal(room.join('one-too-many').error, 'That room is full.');
+  assert.equal(new Set(players.map((p) => p.color)).size, 14);
+  assert.ok(room.start());
+  const spots = new Set(players.map((p) => `${p.x},${p.y}`));
+  assert.equal(spots.size, 14, 'nobody spawns on top of anyone');
+  for (const p of players) assert.equal(World.collides(p.x, p.y), false);
+});

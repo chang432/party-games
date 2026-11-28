@@ -13,7 +13,8 @@ const LOBBY_GRACE = 45000;
 const MAX_NAME = 12;
 const COLORS = [
   '#ff5d73', '#ffb627', '#3ddc97', '#4cc9f0', '#b388ff', '#ff8fab',
-  '#f9f871', '#7bf1a8', '#ff9f43', '#a0e7ff', '#e0aaff', '#c5f277'
+  '#f9f871', '#7bf1a8', '#ff9f43', '#a0e7ff', '#e0aaff', '#c5f277',
+  '#ffffff', '#90a4ff' // extra colours for games that allow more than 12 players
 ];
 const CODE_ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ'; // no vowels → no accidental words
 

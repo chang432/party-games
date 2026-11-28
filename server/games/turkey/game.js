@@ -15,7 +15,7 @@ const World = require('../../../public/turkey/world.js');
 
 const { RULES } = World;
 const MIN_PLAYERS = 2;
-const MAX_PLAYERS = 12;
+const MAX_PLAYERS = 14;
 const DURATION_OPTIONS = [60, 90, 120];
 const DEFAULT_DURATION = 90;
 const COUNTDOWN_MS = 5000;

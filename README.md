@@ -1,6 +1,6 @@
 # Party Games
 
-Phone-controlled party games for 2–12 players. One screen (TV or laptop) hosts, and everyone else joins on their phone by scanning a QR code or typing a 4-letter room code at `/play`. The site opens on a games menu.
+Phone-controlled party games for up to 12 players (14 in Turkey Hunt). One screen (TV or laptop) hosts, and everyone else joins on their phone by scanning a QR code or typing a 4-letter room code at `/play`. The site opens on a games menu.
 
 - **Zinger!**: answer silly prompts and vote for the funniest comeback.
 - **Undercover**: everyone shares a secret word except one player. Give clues, then find the odd one out.
@@ -78,7 +78,7 @@ The throw physics is in `server/games/pong/physics.js`: gravity, wind strength, 
 
 ## Turkey Hunt
 
-1. Open **Turkey Hunt** from the menu (or `/turkey/host`). 2–12 players. Set how long the turkey must survive: **60, 90 or 120 seconds** (default 90).
+1. Open **Turkey Hunt** from the menu (or `/turkey/host`). 2–14 players. Set how long the turkey must survive: **60, 90 or 120 seconds** (default 90).
 2. One player becomes the **turkey**: whoever has been the turkey the fewest times, chosen at random among ties, so it rotates over repeat games. Everyone else is a **pilgrim** with a blunderbuss. Each phone reveals your role during a 5-second countdown.
 3. **Phones:** each phone shows a pixelated first-person view of a farm maze full of stone walls, barns, hay bales, field stones and trees.
    - Hold anywhere on the **left half** of the screen for a movement stick, and drag on the **right half** to look around. Pilgrims get a 🔥 **fire** button.

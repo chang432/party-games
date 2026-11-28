@@ -81,16 +81,10 @@ jobs:
             --exclude '.git' --exclude 'node_modules' --exclude '.vite' \
             ./ "vps:$APP_DIR/"
 
-      - name: Build & restart
+      - name: Install Docker if needed, build, restart & health-check
+        # deploy/remote.sh runs on the VPS: installs Docker on first deploy
+        # (needs passwordless sudo), checks 80/443 are free, rebuilds the stack,
+        # and waits for /healthz. A cold box can take several minutes.
+        timeout-minutes: 30
         run: |
-          ssh vps "cd '$APP_DIR' && docker compose up -d --build --remove-orphans && docker image prune -f"
-
-      - name: Health check
-        run: |
-          for i in $(seq 1 20); do
-            if ssh vps "cd '$APP_DIR' && docker compose exec -T app wget -qO- http://127.0.0.1:3000/healthz"; then
-              echo; echo "Healthy"; exit 0
-            fi
-            sleep 3
-          done
-          echo "App did not become healthy"; ssh vps "cd '$APP_DIR' && docker compose logs --tail 80 app"; exit 1
+          ssh vps "bash '$APP_DIR/deploy/remote.sh'"

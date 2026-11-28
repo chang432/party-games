@@ -32,11 +32,11 @@ The workflow in `.github/workflows/deploy.yml` runs the tests on every push and 
 
 ### 1. One-time VPS setup
 
+You don't need to install Docker yourself: on the first deploy, `deploy/remote.sh` installs Docker and the compose plugin on Ubuntu or Debian. The SSH user needs **passwordless sudo**, or you can deploy as root. OVH's default `ubuntu`/`debian` users already have it.
+
 ```bash
-# on the VPS (Ubuntu/Debian), as a sudo user
-curl -fsSL https://get.docker.com | sh
-sudo usermod -aG docker $USER          # log out & back in afterwards
-sudo apt-get install -y rsync
+# on the VPS
+sudo apt-get install -y rsync          # the workflow uploads files with rsync
 # if ufw is enabled:
 sudo ufw allow 80,443/tcp && sudo ufw allow 443/udp
 ```

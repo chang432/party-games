@@ -117,6 +117,13 @@ function createServer() {
       reply(cb, { ok: Boolean(room && player && room.submitAnswer(player, payload?.matchupId, payload?.text)) });
     });
 
+    // Last-place player writes the final round's prompt. An empty prompt means "use a regular one".
+    socket.on('player:prompt', (payload, cb) => {
+      const room = roomOf();
+      const player = playerOf();
+      reply(cb, { ok: Boolean(room && player && room.submitPrompt(player, payload?.prompt)) });
+    });
+
     socket.on('player:vote', (payload, cb) => {
       const room = roomOf();
       const player = playerOf();

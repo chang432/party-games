@@ -78,6 +78,17 @@
       );
     },
 
+    writing(s) {
+      const w = s.writing;
+      if (!w) return h('div');
+      return h('div', { class: 'stagger', style: { display: 'flex', 'flex-direction': 'column', gap: '3vh', 'align-items': 'center' } },
+        h('div', { class: 'crown', text: '✍️' }),
+        h('p', { class: 'headline' }, h('span', { class: 'chip big', style: { '--c': w.color }, text: w.name }), ' is in last place…'),
+        h('p', { class: 'subline', text: 'so they get to write the FINAL prompt everyone will answer!' }),
+        h('span', { class: 'timer', 'data-timer': '' })
+      );
+    },
+
     intro(s) {
       const lines = {
         1: ['Answer two prompts. Make the room laugh.', 'Every vote is worth 100 points.'],
@@ -88,7 +99,8 @@
         h('p', { class: 'subline', text: s.final ? 'Final round' : 'Round' }),
         h('p', { class: 'round-num', text: s.round }),
         h('p', { class: 'headline', text: lines[0] }),
-        h('p', { class: 'subline', text: lines[1] })
+        h('p', { class: 'subline', text: lines[1] }),
+        s.promptsBy && h('p', { class: 'subline' }, '✍️ Tonight’s final prompt is by ', h('span', { class: 'chip', style: { '--c': s.promptsBy.color }, text: s.promptsBy.name }))
       );
     },
 
@@ -109,7 +121,7 @@
       const cards = m.options.map((o) => h('div', { class: 'card answer' }, h('div', { text: o.text })));
       return h('div', { style: { display: 'contents' } },
         h('div', { class: 'muted', text: s.final ? 'Vote for your favorite!' : `Matchup ${m.index + 1} of ${m.count}` }),
-        h('div', { class: 'card prompt-card', text: m.prompt }),
+        promptCard(m),
         layoutAnswers(cards, s.final),
         h('div', { style: { display: 'flex', gap: '1em', 'align-items': 'center' } },
           h('span', { class: 'timer', 'data-timer': '' }),
@@ -138,7 +150,7 @@
       else if (r.sweep) caption = `${r.sweep} took every single vote!`;
       else if (r.totalVotes === 0) caption = 'Nobody voted. Tough crowd.';
       return h('div', { style: { display: 'contents' } },
-        h('div', { class: 'card prompt-card', text: m.prompt }),
+        promptCard(m),
         layoutAnswers(cards, s.final),
         caption && h('p', { class: 'subline', text: caption })
       );
@@ -148,7 +160,7 @@
       return h('div', { style: { display: 'contents' } },
         h('p', { class: 'headline', text: `Scores after round ${s.round}` }),
         board(s.standings),
-        h('p', { class: 'subline', text: s.round + 1 === s.rounds ? 'Final round coming up…' : `Round ${s.round + 1} coming up…` })
+        h('p', { class: 'subline', text: s.round + 1 === s.rounds ? 'Last place gets to write the final prompt…' : `Round ${s.round + 1} coming up…` })
       );
     },
 
@@ -169,6 +181,12 @@
       );
     }
   };
+
+  function promptCard(m) {
+    return h('div', { class: 'card prompt-card' },
+      h('div', { text: m.prompt }),
+      m.author && h('div', { class: 'prompt-author', text: `✍️ by ${m.author}` }));
+  }
 
   function layoutAnswers(cards, final) {
     if (!final && cards.length === 2) {

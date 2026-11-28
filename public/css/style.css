@@ -178,10 +178,10 @@ button, input, textarea { font: inherit; }
 .qr { width: min(15em, 28vh); aspect-ratio: 1; background: #fff; padding: 0.6em; border-radius: 1em; box-shadow: var(--shadow); }
 .qr img { width: 100%; height: 100%; display: block; }
 
-.slots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1em; }
+.slots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.8em; }
 .slot {
-  border-radius: var(--radius); padding: 1em; min-height: 3.6em;
-  font-weight: 900; font-size: 1.4em;
+  border-radius: var(--radius); padding: 0.7em 0.5em; min-height: 3em;
+  font-weight: 900; font-size: 1.15em; overflow-wrap: anywhere; text-align: center;
   display: flex; align-items: center; justify-content: center; gap: 0.4em;
   border: 3px dashed rgba(255,255,255,0.25); color: var(--muted);
 }
@@ -279,3 +279,7 @@ button, input, textarea { font: inherit; }
 .mini-board { display: flex; flex-direction: column; gap: 0.4rem; }
 .mini-board div { display: flex; justify-content: space-between; padding: 0.5rem 0.9rem; border-radius: 12px; background: rgba(255,255,255,0.1); font-weight: 800; }
 .mini-board div.me { background: var(--c); color: var(--card-ink); }
+
+/* ---------------- Custom prompts ---------------- */
+.prompt-author { font-size: 0.45em; font-weight: 800; color: #7a6a9a; margin-top: 0.4em; }
+.chip.big { font-size: 1em; padding: 0.1em 0.5em; vertical-align: middle; }

@@ -16,18 +16,23 @@ const DURATION = {
   reveal: 8000,
   revealFinal: 12000,
   scores: 9000,
+  writing: 60000,
   lobbyGrace: 45000
 };
 
 const MIN_PLAYERS = 3;
-const MAX_PLAYERS = 8;
+const MAX_PLAYERS = 12;
 const ROUNDS = 3;
 const MAX_ANSWER = 80;
 const MAX_NAME = 12;
+const MAX_PROMPT = 100;
 const POINTS_PER_VOTE = 100;
 const SWEEP_BONUS = 250;
 const FORFEIT_POINTS = 250;
-const COLORS = ['#ff5d73', '#ffb627', '#3ddc97', '#4cc9f0', '#b388ff', '#ff8fab', '#f9f871', '#7bf1a8'];
+const COLORS = [
+  '#ff5d73', '#ffb627', '#3ddc97', '#4cc9f0', '#b388ff', '#ff8fab',
+  '#f9f871', '#7bf1a8', '#ff9f43', '#a0e7ff', '#e0aaff', '#c5f277'
+];
 const CODE_ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ'; // no vowels → no accidental words
 
 const uid = () => crypto.randomBytes(12).toString('base64url');
@@ -72,6 +77,7 @@ class Room {
     this.timer = null;
     this.deadline = 0;
     this.usedPrompts = new Set();
+    this.writing = null; // { writerId, prompt } — last place's custom prompt for the final round
     this.touch();
   }
 
@@ -168,6 +174,7 @@ class Room {
     if (this.players.size < MIN_PLAYERS) return false;
     for (const p of this.list) p.score = 0;
     this.round = 0;
+    this.writing = null;
     this.touch();
     this.nextRound();
     return true;
@@ -178,6 +185,7 @@ class Room {
     this.clearTimer();
     this.phase = 'lobby';
     this.round = 0;
+    this.writing = null;
     this.matchups = [];
     this.current = -1;
     for (const p of this.list) {
@@ -197,7 +205,42 @@ class Room {
     this.broadcast();
   }
 
+  /** Last place writes the final prompt; earlier rounds go straight on. */
+  afterScores() {
+    if (this.round + 1 === ROUNDS) this.beginWriting();
+    else this.nextRound();
+  }
+
+  /** Before the final round: whoever is in last place may write the final prompt. */
+  beginWriting() {
+    const candidates = this.connected;
+    if (candidates.length === 0) return this.nextRound();
+    const lowest = Math.min(...candidates.map((p) => p.score));
+    const tied = candidates.filter((p) => p.score === lowest);
+    const writer = tied[crypto.randomInt(tied.length)];
+    this.writing = { writerId: writer.id, prompt: null };
+    this.phase = 'writing';
+    this.setTimer(dur(DURATION.writing), () => this.finishWriting());
+    this.broadcast();
+  }
+
+  /** An empty prompt means "use a regular one". */
+  submitPrompt(player, text) {
+    if (this.phase !== 'writing' || !this.writing || player.id !== this.writing.writerId) return false;
+    this.writing.prompt = clean(text, MAX_PROMPT) || null;
+    this.touch();
+    this.finishWriting();
+    return true;
+  }
+
+  finishWriting() {
+    if (this.phase !== 'writing') return;
+    this.clearTimer();
+    this.nextRound();
+  }
+
   pickPrompts(n) {
+    if (n <= 0) return [];
     let pool = PROMPTS.filter((p) => !this.usedPrompts.has(p));
     if (pool.length < n) {
       this.usedPrompts.clear();
@@ -210,10 +253,15 @@ class Room {
 
   beginAnswering() {
     const ids = shuffle(this.list.map((p) => p.id));
-    const newMatchup = (prompt, playerIds) => ({ id: uid(), prompt, playerIds, answers: {}, votes: {}, order: [], result: null });
+    const custom = this.writing?.prompt ? this.writing : null;
+    this.writing = null;
+    const newMatchup = (prompt, playerIds, authorId = null) =>
+      ({ id: uid(), prompt, authorId, playerIds, answers: {}, votes: {}, order: [], result: null });
 
     if (this.isFinal) {
-      this.matchups = [newMatchup(this.pickPrompts(1)[0], ids)];
+      this.matchups = custom
+        ? [newMatchup(custom.prompt, ids, custom.writerId)]
+        : [newMatchup(this.pickPrompts(1)[0], ids)];
     } else {
       // Ring pairing: prompt i goes to players i and i+1, so everybody gets exactly two prompts
       // and faces two different opponents.
@@ -354,7 +402,7 @@ class Room {
       this.phase = 'end';
     } else {
       this.phase = 'scores';
-      this.setTimer(dur(DURATION.scores), () => this.nextRound());
+      this.setTimer(dur(DURATION.scores), () => this.afterScores());
     }
     this.broadcast();
   }
@@ -367,9 +415,20 @@ class Room {
       .sort((a, b) => b.score - a.score);
   }
 
+  authorName(id) {
+    return id ? this.players.get(id)?.name ?? null : null;
+  }
+
   baseView() {
     const vip = this.vip;
+    const w = this.writing;
+    const writer = w && this.players.get(w.writerId);
     return {
+      // Who is writing the final prompt (during 'writing'), and credit for it (during the final 'intro').
+      writing: this.phase === 'writing' && writer
+        ? { writerId: writer.id, name: writer.name, color: writer.color, maxLength: MAX_PROMPT }
+        : null,
+      promptsBy: this.phase === 'intro' && writer && w.prompt ? { name: writer.name, color: writer.color } : null,
       code: this.code,
       phase: this.phase,
       round: this.round,
@@ -397,6 +456,7 @@ class Room {
       index: this.current,
       count: this.matchups.length,
       prompt: m.prompt,
+      author: this.authorName(m.authorId),
       options: m.order.map((id) => ({ text: m.answers[id] })),
       votesIn: Object.keys(m.votes).length,
       votersTotal: this.list.filter((p) => this.canVote(p, m)).length
@@ -444,13 +504,14 @@ class Room {
     if (this.phase === 'answering') {
       v.prompts = this.matchups
         .filter((m) => m.playerIds.includes(p.id))
-        .map((m) => ({ id: m.id, prompt: m.prompt, answered: Boolean(m.answers[p.id]) }));
+        .map((m) => ({ id: m.id, prompt: m.prompt, author: this.authorName(m.authorId), answered: Boolean(m.answers[p.id]) }));
     }
     const m = this.matchup;
     if (this.phase === 'voting' && m) {
       v.vote = {
         matchupId: m.id,
         prompt: m.prompt,
+        author: this.authorName(m.authorId),
         options: m.order.map((id, index) => ({ index, text: m.answers[id], mine: id === p.id })),
         canVote: this.canVote(p, m),
         voted: Boolean(m.votes[p.id]),

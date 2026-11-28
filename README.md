@@ -1,12 +1,13 @@
 # Zinger!
 
-A party game of quick comebacks for 3–8 players. One screen (TV or laptop) hosts. Everyone else joins on their phone by scanning a QR code or typing a 4-letter room code.
+A party game of quick comebacks for 3–12 players. One screen (TV or laptop) hosts. Everyone else joins on their phone by scanning a QR code or typing a 4-letter room code.
 
 ## How a game works
 
 1. Open `/host` on the big screen. It creates a room and shows the code and a QR code.
 2. Players scan the code, or go to `/play` and enter the code and a name. The first player is the ★ VIP and can start the game from their phone (the host screen can too).
 3. **Rounds 1 & 2:** each player gets two prompts, and each prompt goes to two players. The answers then go head-to-head on the big screen, and everyone else votes on their phone. Each vote is worth 100 points in round 1 and 200 in round 2. Taking every vote (with at least 2 voters) earns a **ZINGER!** sweep bonus. If you don't answer, your opponent wins by default.
+   **Before the final round:** the player in last place (ties broken at random) gets 60 seconds to write the final prompt on their phone. If they tap "Just use a regular prompt", or time runs out, a stock prompt is used instead. Everyone answers it, the writer included, and it's credited on screen ("✍️ by NAME").
 4. **Final round:** everyone answers the same prompt and votes for their favorite (you can't vote for your own). Each vote is worth 300 points.
 5. The scoreboard is shown and the winner is crowned. **Play again** keeps everyone in the room.
 

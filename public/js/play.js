@@ -185,6 +185,16 @@
         break;
       }
 
+      case 'writing': {
+        const w = s.writing;
+        const mine = w?.writerId === s.me.id;
+        key = `writing:${s.round}:${mine}`;
+        build = () => mine
+          ? writeScreen(w)
+          : waiting('✍️', `${w?.name ?? 'Someone'} is writing the final prompt`, 'Last place gets a little revenge…');
+        break;
+      }
+
       case 'intro':
         key = `intro:${s.round}`;
         build = () => waiting(s.final ? '🔥' : '✏️', s.final ? 'Final round!' : `Round ${s.round}`, 'Get ready to write…');
@@ -293,7 +303,7 @@
       }
     },
       h('div', { class: 'step', text: total > 1 ? `Prompt ${idx + 1} of ${total}` : 'The final prompt' }),
-      h('div', { class: 'card prompt-card', text: prompt.prompt }),
+      promptCard(prompt.prompt, prompt.author),
       h('div', { class: 'field' }, input, counter),
       submit,
       h('button', {
@@ -304,6 +314,48 @@
           input.focus();
         }
       })
+    );
+    setTimeout(() => input.focus(), 50);
+    return form;
+  }
+
+  function promptCard(text, author) {
+    return h('div', { class: 'card prompt-card' },
+      h('div', { text }),
+      author && h('div', { class: 'prompt-author', style: { 'font-size': '0.9rem' }, text: `✍️ by ${author}` }));
+  }
+
+  function writeScreen(w) {
+    const input = h('textarea', { maxLength: w.maxLength, rows: 3, placeholder: 'The final prompt…', autocomplete: 'off' });
+    const mineBtn = h('button', { class: 'btn block', type: 'submit', text: 'Use my prompt' });
+    const stockBtn = h('button', { class: 'btn ghost block', type: 'button', text: 'Just use a regular prompt', onclick: () => send('') });
+    let sent = false;
+    function send(prompt) {
+      if (sent) return;
+      sent = true;
+      mineBtn.disabled = stockBtn.disabled = true;
+      socket.emit('player:prompt', { prompt }, (res) => {
+        if (!res?.ok) { sent = false; mineBtn.disabled = stockBtn.disabled = false; }
+      });
+    }
+    const form = h('form', {
+      class: 'screen enter',
+      onsubmit: (e) => {
+        e.preventDefault();
+        const text = input.value.trim();
+        if (!text) {
+          input.classList.remove('shake'); void input.offsetWidth; input.classList.add('shake');
+          return input.focus();
+        }
+        send(text);
+      }
+    },
+      h('div', { class: 'step', text: 'You’re in last place — revenge time!' }),
+      h('h2', { text: 'Write the final prompt' }),
+      h('p', { class: 'muted', text: 'Everyone (you too) will answer it, and votes are worth triple.' }),
+      h('div', { class: 'field' }, input),
+      mineBtn,
+      stockBtn
     );
     setTimeout(() => input.focus(), 50);
     return form;
@@ -327,7 +379,7 @@
     );
     return screen(
       h('div', { class: 'step', text: 'Which is funnier?' }),
-      h('div', { class: 'card prompt-card', text: v.prompt }),
+      promptCard(v.prompt, v.author),
       h('div', { class: 'stagger', style: { display: 'flex', 'flex-direction': 'column', gap: '0.9rem' } }, buttons)
     );
   }

@@ -16,7 +16,7 @@ function startServer() {
 
 const call = (sock, event, payload) => new Promise((resolve) => sock.emit(event, payload, resolve));
 
-function makeBot(url, { answer = true, vote = true } = {}) {
+function makeBot(url, { answer = true, vote = true, write = 'custom' } = {}) {
   const sock = connect(url, { transports: ['websocket'], forceNew: true });
   sock.on('state', (s) => {
     sock.lastState = s;
@@ -27,6 +27,10 @@ function makeBot(url, { answer = true, vote = true } = {}) {
           sock.emit('player:answer', { matchupId: p.id, text: `answer from ${sock.id}` });
         }
       }
+    }
+    if (s.phase === 'writing' && s.writing?.writerId === s.me.id && sock.wroteRound !== s.round) {
+      sock.wroteRound = s.round;
+      sock.emit('player:prompt', { prompt: write === 'custom' ? `custom ${s.me.name} r${s.round}` : '' });
     }
     if (vote && s.phase === 'voting' && s.vote?.canVote && !s.vote.voted && sock.votedFor !== s.vote.matchupId) {
       sock.votedFor = s.vote.matchupId;
@@ -52,7 +56,17 @@ test('a full game runs from lobby to end and back', async (t) => {
 
   const host = connect(url, { transports: ['websocket'], forceNew: true });
   sockets.push(host);
-  host.on('state', (s) => { host.lastState = s; });
+  const seen = { writers: [], prompts: [] };
+  host.on('state', (s) => {
+    host.lastState = s;
+    if (s.phase === 'writing' && seen.writers.at(-1)?.round !== s.round) {
+      const lowest = Math.min(...s.players.map((p) => p.score));
+      seen.writers.push({ round: s.round, id: s.writing.writerId, wasLowest: s.players.find((p) => p.id === s.writing.writerId).score === lowest });
+    }
+    if (s.phase === 'voting' && !seen.prompts.some((p) => p.round === s.round && p.prompt === s.matchup.prompt)) {
+      seen.prompts.push({ round: s.round, prompt: s.matchup.prompt, author: s.matchup.author });
+    }
+  });
   const created = await call(host, 'host:create');
   assert.ok(created.ok);
   assert.match(created.code, /^[A-Z]{4}$/);
@@ -114,6 +128,14 @@ test('a full game runs from lobby to end and back', async (t) => {
   const total = end.standings.reduce((sum, p) => sum + p.score, 0);
   assert.ok(total > 0, 'somebody scored');
 
+  // Last place wrote only the final prompt (after round 2), and it was used with credit.
+  assert.deepEqual(seen.writers.map((w) => w.round), [2]);
+  assert.ok(seen.writers[0].wasLowest, 'writer was in last place');
+  assert.ok(seen.prompts.filter((p) => p.round < 3).every((p) => !p.author), 'rounds 1-2 use stock prompts');
+  const final = seen.prompts.find((p) => p.round === 3);
+  assert.match(final.prompt, /^custom .* r2$/);
+  assert.ok(final.author);
+
   assert.equal((await call(host, 'game:again')).ok, true);
   const lobby = await waitFor(host, (s) => s.phase === 'lobby');
   assert.ok(lobby.players.every((p) => p.score === 0));
@@ -140,4 +162,82 @@ test('a player who does not answer forfeits the matchup', async (t) => {
   const reveal = await waitFor(host, (s) => s.phase === 'reveal' && s.matchup?.result?.forfeit, 20000);
   assert.deepEqual(reveal.matchup.result.missing, ['C']);
   assert.equal(reveal.matchup.result.entries.length, 1);
+});
+
+test('last place writes the final prompt only; an empty prompt falls back to a stock one', () => {
+  const { Room } = require('../server/game');
+  const setup = () => {
+    const room = new Room('TEST', () => {});
+    const players = ['a', 'b', 'c', 'd'].map((n) => {
+      const { player } = room.join(n);
+      room.attach(player, `sock-${n}`);
+      return player;
+    });
+    room.start();
+    room.clearTimer();
+    return { room, players };
+  };
+
+  // After round 1 there is no writing phase.
+  let { room, players } = setup();
+  room.round = 1;
+  room.showScores();
+  room.afterScores(); // what the scoreboard timer does when it fires
+  assert.equal(room.phase, 'intro');
+  assert.equal(room.round, 2);
+  room.destroy();
+
+  // After round 2, the lowest scorer writes the single final prompt.
+  ({ room, players } = setup());
+  room.round = 2;
+  players.forEach((p, i) => { p.score = 1000 - i * 100; }); // 'd' is last
+  room.showScores();
+  room.afterScores();
+  assert.equal(room.phase, 'writing');
+  assert.equal(room.writing.writerId, players[3].id);
+  assert.equal(room.submitPrompt(players[0], 'nope'), false, 'only the writer can submit');
+  assert.ok(room.submitPrompt(players[3], '  The worst thing to find in a sock  '));
+  assert.equal(room.phase, 'intro');
+  room.clearTimer();
+  room.beginAnswering();
+  room.clearTimer();
+  assert.equal(room.matchups.length, 1);
+  assert.equal(room.matchups[0].prompt, 'The worst thing to find in a sock');
+  assert.equal(room.matchups[0].authorId, players[3].id);
+  room.destroy();
+
+  // "Just use a regular prompt"
+  ({ room, players } = setup());
+  room.round = 2;
+  room.beginWriting();
+  assert.ok(room.submitPrompt(players.find((p) => p.id === room.writing.writerId), ''));
+  room.clearTimer();
+  room.beginAnswering();
+  room.clearTimer();
+  assert.equal(room.matchups[0].authorId, null);
+  assert.ok(room.matchups[0].prompt);
+  room.destroy();
+});
+
+test('rooms hold up to 12 players and a full 12-player round pairs everyone twice', () => {
+  const { Room, MAX_PLAYERS } = require('../server/game');
+  assert.equal(MAX_PLAYERS, 12);
+  const room = new Room('TEST', () => {});
+  const players = [];
+  for (let i = 0; i < 12; i++) {
+    const { player, error } = room.join(`p${i}`);
+    assert.ok(player, error);
+    room.attach(player, `sock-${i}`);
+    players.push(player);
+  }
+  assert.equal(room.join('one-too-many').error, 'That room is full.');
+  assert.equal(new Set(players.map((p) => p.color)).size, 12, 'every player gets a distinct color');
+
+  room.start();
+  room.clearTimer();
+  room.beginAnswering();
+  room.clearTimer();
+  assert.equal(room.matchups.length, 12);
+  for (const p of players) assert.equal(room.matchups.filter((m) => m.playerIds.includes(p.id)).length, 2);
+  room.destroy();
 });

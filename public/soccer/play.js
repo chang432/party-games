@@ -22,6 +22,8 @@
   let aimTurn = -1;
   let locked = false;
   let boostOn = false; // ⚡ armed for this turn's move
+  let lastAngle = null; // direction of my last real aim, kept when the power bar takes power to 0
+  let watching = 0; // non-zero while replaying the last turn on this phone (a token, so stale callbacks are ignored)
   let playingId = null;
 
   socket.on('connect', () => {
@@ -140,14 +142,13 @@
         const dy = y - me.y;
         const dist = Math.hypot(dx, dy);
         aim = dist < state.field.puckR * 0.6 ? { angle: 0, power: 0 } : { angle: Math.atan2(dy, dx), power: Math.min(1, dist / state.field.maxTravel) };
-        if (locked) { locked = false; socket.emit('player:unmove'); }
-        shareAim();
-        drawPlanning();
-        updateControls();
+        if (aim.power > 0) lastAngle = aim.angle;
+        aimChanged();
       };
       pitch.canvas.addEventListener('pointerdown', (e) => {
         if (state?.phase !== 'planning') return;
         e.preventDefault();
+        if (watching) stopWatching(); // touching the pitch goes straight back to aiming
         pitch.canvas.setPointerCapture(e.pointerId);
         dragging = true;
         aimAt(e);
@@ -172,19 +173,122 @@
         arrows.push({ x: p.x, y: p.y, angle: m.angle, power: m.power, boost: m.boost, color: team.color, dashed: !m.locked, ghost: true, alpha: m.locked ? 0.9 : 0.6 });
       }
     }
+    for (const m of s.teamMoves) {
+      const p = pucks.find((q) => q.id === m.id);
+      if (p && m.locked && m.anchor) p.anchor = true;
+    }
     const me = pucks.find((p) => p.id === s.me.id);
     if (me) me.active = !locked;
+    if (me && locked && aim?.power === 0) me.anchor = true;
     if (me && aim && aim.power > 0) arrows.push({ x: me.x, y: me.y, angle: aim.angle, power: aim.power, boost: boostOn, color: '#fff8ec', mine: true, ghost: true });
     return { pucks, ball: s.ball, arrows };
   }
-  const drawPlanning = () => { if (state?.phase === 'planning') pitch.show(planningScene(state)); };
+  function aimChanged(now = false) {
+    if (locked) { locked = false; socket.emit('player:unmove'); }
+    shareAim(now);
+    drawPlanning();
+    updateControls();
+  }
+
+  // ---------- power bar ----------
+  // A vertical 0–100 slider beside the pitch. It sets the power of the current direction
+  // (straight up the pitch, i.e. at the other team's goal, if you haven't aimed yet).
+
+  const attackAngle = () => (state?.me.team === 'R' ? Math.PI : 0);
+  function setPower(pct, now = false) {
+    if (state?.phase !== 'planning') return;
+    if (watching) stopWatching();
+    const power = Math.max(0, Math.min(100, Math.round(pct))) / 100;
+    if (aim?.power === power && !locked) return;
+    const angle = aim && aim.power > 0 ? aim.angle : lastAngle ?? attackAngle();
+    aim = { angle: power > 0 ? angle : 0, power };
+    if (power > 0) lastAngle = angle;
+    aimChanged(now);
+  }
+  function powerBar() {
+    const fill = h('div', { class: 'sc-power-fill' });
+    const thumb = h('div', { class: 'sc-power-thumb' });
+    const value = h('div', { class: 'sc-power-value' });
+    const track = h('div', { class: 'sc-power-track' }, fill, thumb);
+    const bar = h('div', {
+      id: 'sc-powerbar', class: 'sc-power', role: 'slider', tabindex: 0,
+      'aria-label': 'Power', 'aria-valuemin': 0, 'aria-valuemax': 100
+    }, h('div', { class: 'sc-power-max', text: '100' }), track, h('div', { class: 'sc-power-min', text: '0' }), value);
+    const fromPointer = (e) => {
+      const r = track.getBoundingClientRect();
+      return (1 - (e.clientY - r.top) / r.height) * 100;
+    };
+    let sliding = false;
+    bar.addEventListener('pointerdown', (e) => {
+      if (state?.phase !== 'planning') return;
+      e.preventDefault();
+      bar.setPointerCapture(e.pointerId);
+      sliding = true;
+      setPower(fromPointer(e));
+    });
+    bar.addEventListener('pointermove', (e) => { if (sliding) { e.preventDefault(); setPower(fromPointer(e)); } });
+    const end = () => { if (sliding) shareAim(true); sliding = false; };
+    bar.addEventListener('pointerup', end);
+    bar.addEventListener('pointercancel', end);
+    bar.addEventListener('keydown', (e) => {
+      const now = Math.round((aim?.power ?? 0) * 100);
+      const step = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 10, PageDown: -10 }[e.key];
+      if (step) { e.preventDefault(); setPower(now + step, true); }
+      else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); setPower(e.key === 'End' ? 100 : 0, true); }
+    });
+    return bar;
+  }
+  function updatePowerBar() {
+    const bar = $('#sc-powerbar');
+    if (!bar) return;
+    const pct = Math.round((aim?.power ?? 0) * 100);
+    bar.style.setProperty('--p', `${pct}%`);
+    bar.setAttribute('aria-valuenow', pct);
+    bar.classList.toggle('boost', boostOn && pct > 0);
+    bar.classList.toggle('locked', locked);
+    bar.querySelector('.sc-power-value').textContent = `${pct}`;
+  }
+
+  const drawPlanning = () => { if (state?.phase === 'planning' && !watching) pitch.show(planningScene(state)); };
+
+  // ---------- replay the previous turn ----------
+
+  function watchLastTurn() {
+    if (watching) { stopWatching(); return; }
+    const token = Date.now();
+    watching = token;
+    updateControls();
+    socket.emit('player:lastturn', null, (res) => {
+      if (watching !== token || state?.phase !== 'planning') return;
+      if (!res?.ok) { stopWatching(); return; }
+      // Everyone's arrows (and ⚓ anchors) from the start of that turn, then the turn itself.
+      const base = { pucks: Pitch.puckScene(state, state.me.id), ball: state.ball, arrows: [] };
+      pitch.play(res.replay, base, LAST_TURN_REVEAL_MS, {
+        onDone: () => setTimeout(() => { if (watching === token) stopWatching(); }, 1200)
+      });
+    });
+  }
+  const LAST_TURN_REVEAL_MS = 2500;
+
+  function stopWatching() {
+    watching = 0;
+    pitch.stop();
+    drawPlanning();
+    updateControls();
+  }
 
   function updateControls() {
     const s = state;
     const power = $('#sc-power');
     if (!power || !s) return;
-    power.textContent = !aim ? 'Drag on the pitch to aim' : aim.power === 0 ? 'Staying put'
-      : `Power ${Math.round(aim.power * 100)}%${boostOn ? ` ⚡×${s.field.boost}` : ''}`;
+    power.textContent = watching ? `Replaying turn ${s.lastTurn}…`
+      : !aim ? 'Drag on the pitch to aim'
+        : aim.power === 0 ? (locked ? '⚓ Locked in place — heavier this turn' : 'Not moving')
+          : `Power ${Math.round(aim.power * 100)}%${boostOn ? ` ⚡×${s.field.boost}` : ''}`;
+    updatePowerBar();
+    const replay = $('#sc-replay');
+    replay.hidden = !s.lastTurn;
+    replay.textContent = watching ? '✕ Stop' : '⏪ Last turn';
     const boost = $('#sc-boost');
     const wait = s.me.boostIn;
     boost.disabled = wait > 0;
@@ -197,7 +301,8 @@
     const stay = $('#sc-stay');
     stay.hidden = locked;
     const others = s.players.filter((p) => p.connected && !p.ready && p.id !== s.me.id).length;
-    $('#sc-wait').textContent = locked
+    $('#sc-wait').textContent = watching ? 'Arrows show where everyone aimed. Tap the pitch to go back to aiming.'
+      : locked
       ? others ? `Waiting for ${others} more… (drag again to change)` : 'Here we go!'
       : s.players.some((p) => p.team === s.me.team && p.id !== s.me.id)
         ? 'Teammates: solid arrow = locked in, dashed = still aiming.'
@@ -214,11 +319,13 @@
   }
 
   function lockIn(move) {
+    if (watching) stopWatching();
     aim = move;
     locked = true;
     const boost = boostOn && move.power > 0;
     if (move.power === 0) boostOn = false; // staying put never spends the boost
-    socket.emit('player:move', { angle: move.angle, power: move.power, boost }, (res) => {
+    // Not moving = locked in place: heavier this turn, so you're hard to knock off the ball.
+    socket.emit('player:move', { angle: move.angle, power: move.power, boost, anchor: move.power === 0 }, (res) => {
       if (!res?.ok) { locked = false; updateControls(); }
     });
     drawPlanning();
@@ -244,13 +351,17 @@
       if (!target.isConnected) { boxObserver.unobserve(target); continue; }
       const canvas = target.querySelector('canvas');
       if (!canvas) continue;
-      const height = Math.floor(Math.min(target.clientHeight, target.clientWidth / PITCH_RATIO));
+      // Leave room for the power bar beside the pitch while aiming.
+      const bar = target.querySelector('.sc-power');
+      const side = bar ? bar.offsetWidth + parseFloat(getComputedStyle(target).columnGap || 0) : 0;
+      const height = Math.floor(Math.min(target.clientHeight, (target.clientWidth - side) / PITCH_RATIO));
+      if (bar) bar.style.height = `${height}px`;
       canvas.style.height = `${height}px`;
       canvas.style.width = `${Math.floor(height * PITCH_RATIO)}px`;
     }
   });
-  function pitchBox() {
-    const box = h('div', { class: 'sc-phone-pitch' }, pitch.canvas);
+  function pitchBox(extra) {
+    const box = h('div', { class: 'sc-phone-pitch' }, pitch.canvas, extra);
     boxObserver.observe(box);
     return box;
   }
@@ -290,11 +401,13 @@
 
   function planningScreen(s) {
     return pitchScreen(
-      h('div', { class: 'sc-phone-line' }, `Turn ${s.turn} · `, h('span', { id: 'sc-power' })),
-      pitchBox(),
+      h('div', { class: 'sc-phone-line sc-plan-line' },
+        h('span', null, `Turn ${s.turn} · `, h('span', { id: 'sc-power' })),
+        h('button', { id: 'sc-replay', class: 'btn ghost sc-replay-btn', type: 'button', onclick: watchLastTurn })),
+      pitchBox(powerBar()),
       h('div', { class: 'sc-controls' },
         h('button', { id: 'sc-boost', class: 'btn ghost sc-boost', onclick: toggleBoost }),
-        h('button', { id: 'sc-stay', class: 'btn ghost', text: 'Stay put', onclick: () => lockIn({ angle: 0, power: 0 }) }),
+        h('button', { id: 'sc-stay', class: 'btn ghost', text: '⚓ Lock in place', onclick: () => lockIn({ angle: 0, power: 0 }) }),
         h('button', { id: 'sc-lock', class: 'btn', text: 'Lock in move', onclick: () => aim && lockIn(aim) })),
       h('p', { id: 'sc-wait', class: 'center muted' })
     );
@@ -368,7 +481,7 @@
         build = () => kickoffScreen(s);
         break;
       case 'planning':
-        if (aimTurn !== s.turn) { aimTurn = s.turn; aim = s.myMove; locked = Boolean(s.myMove); boostOn = Boolean(s.myMove?.boost); }
+        if (aimTurn !== s.turn) { aimTurn = s.turn; watching = 0; lastAngle = s.myMove?.power > 0 ? s.myMove.angle : null; aim = s.myMove; locked = Boolean(s.myMove); boostOn = Boolean(s.myMove?.boost); }
         if (s.myMove && !locked) { locked = true; aim = s.myMove; boostOn = Boolean(s.myMove.boost); }
         if (s.me.boostIn > 0) boostOn = false;
         key = `plan:${s.turn}`;
@@ -408,5 +521,6 @@
       pitch.play(s.replay, { pucks: Pitch.puckScene(s, s.me.id), ball: s.ball }, Pitch.REVEAL_MS);
     }
     if (s.phase !== 'playing') playingId = null;
+    if (s.phase !== 'planning') watching = 0;
   }
 })();

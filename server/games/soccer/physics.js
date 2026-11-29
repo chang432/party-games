@@ -8,6 +8,7 @@ const FIELD = { w: 1000, h: 600, goalTop: 210, goalBottom: 390, goalDepth: 40 };
 const PUCK_R = 26;
 const BALL_R = 15;
 const PUCK_MASS = 1;
+const ANCHOR_MASS = 5; // a puck "locked in place" for the turn is this much heavier
 const BALL_MASS = 0.6;
 const PUCK_DECEL = 420; // units / s², constant rolling friction
 const BALL_DECEL = 300;
@@ -108,7 +109,8 @@ function collide(a, b, bounce) {
 const newStats = () => ({ distance: 0, hits: 0, hitsTaken: 0, touches: 0 });
 
 /**
- * pucks: [{ id, team: 'L'|'R', x, y, angle, power, boost? }]; ball: { x, y }.
+ * pucks: [{ id, team: 'L'|'R', x, y, angle, power, boost?, anchor? }]; ball: { x, y }.
+ * An anchored puck doesn't move on its own and is ANCHOR_MASS heavy, so it's hard to shove.
  * The L team defends the left goal and attacks to the right.
  * Returns { frames, ids, goal: null | { team, scorerId, ownGoal, frame }, pucks, ball, stats }.
  * Each frame is [ballX, ballY, puck0X, puck0Y, …] rounded to whole units.
@@ -118,8 +120,8 @@ const newStats = () => ({ distance: 0, hits: 0, hitsTaken: 0, touches: 0 });
  */
 function simulate(pucks, ball) {
   const bodies = pucks.map((p) => {
-    const v = launchSpeed(p.power || 0, Boolean(p.boost));
-    return { id: p.id, team: p.team, x: p.x, y: p.y, r: PUCK_R, m: PUCK_MASS, vx: Math.cos(p.angle || 0) * v, vy: Math.sin(p.angle || 0) * v };
+    const v = p.anchor ? 0 : launchSpeed(p.power || 0, Boolean(p.boost));
+    return { id: p.id, team: p.team, x: p.x, y: p.y, r: PUCK_R, m: p.anchor ? ANCHOR_MASS : PUCK_MASS, vx: Math.cos(p.angle || 0) * v, vy: Math.sin(p.angle || 0) * v };
   });
   const stats = Object.fromEntries(bodies.map((p) => [p.id, newStats()]));
   // Pairs touching at the end of the previous step, so resting contact isn't counted every step.
@@ -241,6 +243,6 @@ function formation(count, team) {
 }
 
 module.exports = {
-  FIELD, PUCK_R, BALL_R, MAX_TRAVEL, BOOST, POST_R, PUCK_DECEL,
+  FIELD, PUCK_R, BALL_R, MAX_TRAVEL, BOOST, ANCHOR_MASS, POST_R, PUCK_DECEL,
   simulate, formation, launchSpeed, stoppingDistance
 };

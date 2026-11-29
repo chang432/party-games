@@ -147,6 +147,48 @@ test('boost charges every few turns and can only be used when ready', () => {
   room.destroy();
 });
 
+test('physics: an anchored puck is much harder to shove', () => {
+  const shove = (anchor) => simulate([
+    { id: 'a', team: 'L', x: 200, y: 300, angle: 0, power: 0.8 },
+    { id: 'b', team: 'R', x: 400, y: 300, angle: 1, power: anchor ? 0.9 : 0, anchor }
+  ], { x: 800, y: 100 });
+  const loose = shove(false);
+  const heavy = shove(true);
+  const moved = (r) => Math.hypot(r.pucks[1].x - 400, r.pucks[1].y - 300);
+  assert.ok(moved(loose) > 100, `a plain puck gets knocked away (${moved(loose)})`);
+  assert.ok(moved(heavy) < moved(loose) / 3, `an anchored one barely moves (${moved(heavy)})`);
+  assert.equal(heavy.stats.a.hits, 1);
+});
+
+test('lock in place: anchors only when not moving, and shows in the replay', () => {
+  const { room, players } = setup(['a', 'b']);
+  const [a, b] = players;
+  startPlanning(room);
+  assert.deepEqual(room.handleAction('player:lastturn', a), { ok: false, error: 'No turn to replay yet.' });
+  assert.equal(room.hostView().lastTurn, null);
+  assert.ok(room.setMove(a, { angle: 1, power: 0.5, anchor: true }).ok);
+  assert.equal(room.moves.get(a.id).anchor, undefined, 'a moving puck can’t anchor');
+  assert.ok(room.setMove(a, { angle: 1, power: 0, anchor: true }).ok);
+  assert.deepEqual(room.moves.get(a.id), { angle: 0, power: 0, anchor: true });
+  room.setMove(b, { angle: Math.PI, power: 0.6 });
+  assert.equal(room.phase, 'playing');
+  assert.equal(room.hostView().replay.moves.find((m) => m.id === a.id).anchor, true);
+  room.clearTimer();
+  room.afterReplay();
+
+  // Next turn: anyone can fetch the previous turn to watch it again.
+  assert.equal(room.phase, 'planning');
+  assert.equal(room.playerView(b).lastTurn, 1);
+  const res = room.handleAction('player:lastturn', b);
+  assert.ok(res.ok);
+  assert.equal(res.replay.turn, 1);
+  assert.ok(res.replay.frames.length > 1);
+  assert.deepEqual(res.replay.moves.map((m) => [m.id, m.anchor]), [[a.id, true], [b.id, false]]);
+  assert.ok(!('startedAt' in res.replay));
+  assert.equal(typeof room.playerView(b).lastTurn, 'number', 'only the turn number rides along with every state, not the frames');
+  room.destroy();
+});
+
 test('physics: formations stay in their own half without overlapping', () => {
   for (let n = 1; n <= 11; n++) {
     for (const team of ['L', 'R']) {
@@ -202,6 +244,8 @@ test('a turn plays out once everyone connected has locked in; a no-show stays pu
   assert.equal(room.phase, 'playing');
   const v = room.hostView();
   assert.equal(v.replay.ids.length, 4);
+  assert.equal(v.replay.moves.find((m) => m.id === d.id).anchor, true, 'a no-show is locked in place');
+  assert.equal(v.replay.moves.find((m) => m.id === c.id).anchor, false, 'a plain power-0 move isn’t');
   assert.ok(v.replay.frames.length > 1);
   room.clearTimer();
   room.afterReplay();

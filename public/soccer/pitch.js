@@ -157,6 +157,15 @@
         ctx.strokeStyle = '#fff';
         ctx.beginPath(); ctx.arc(p.x, p.y, field.puckR + 7, 0, Math.PI * 2); ctx.stroke();
       }
+      if (p.anchor) {
+        // Locked in place: a heavy steel ring.
+        ctx.lineWidth = 7;
+        ctx.strokeStyle = '#c9d3e0';
+        ctx.beginPath(); ctx.arc(p.x, p.y, field.puckR + 4, 0, Math.PI * 2); ctx.stroke();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#1b0f3b';
+        ctx.beginPath(); ctx.arc(p.x, p.y, field.puckR + 8, 0, Math.PI * 2); ctx.stroke();
+      }
       if (p.boost) {
         ctx.lineWidth = 5;
         ctx.strokeStyle = '#ffb627';
@@ -203,6 +212,12 @@
           ctx.fillStyle = '#1b0f3b';
           ctx.font = '900 16px system-ui, sans-serif';
           ctx.fillText('✓', vx + 22, vy - 21);
+        }
+        if (p.anchor) {
+          ctx.fillStyle = '#c9d3e0';
+          ctx.beginPath(); ctx.arc(vx + 22, vy + 22, 12, 0, Math.PI * 2); ctx.fill();
+          ctx.font = '900 15px system-ui, sans-serif';
+          ctx.fillText('⚓', vx + 22, vy + 23);
         }
         if (p.boostReady) {
           ctx.fillStyle = '#ffb627';
@@ -254,7 +269,8 @@
      * Play a turn: show everyone's arrows for `reveal` ms, then the recorded frames.
      * `base` is the scene at the start (puck metadata + positions).
      * opts.speed slows playback down (0.35 = slow-mo), opts.trail draws a ball trail and
-     * opts.flash flashes the screen when the ball crosses the line (replay.goalFrame).
+     * opts.flash flashes the screen when the ball crosses the line (replay.goalFrame), and
+     * opts.onDone runs once the last frame is drawn.
      */
     function play(replay, base, revealMs, opts = {}) {
       stop();
@@ -262,12 +278,16 @@
       const started = performance.now() - (replay.elapsed || 0);
       const index = new Map(replay.ids.map((id, i) => [id, i]));
       const boosted = new Set((replay.moves || []).filter((m) => m.boost && m.power > 0).map((m) => m.id));
+      const anchored = new Set((replay.moves || []).filter((m) => m.anchor).map((m) => m.id));
       // Where everything stood when the turn began (frame 0), for the arrow reveal.
       const F0 = replay.frames[0];
       const start = {
         ...base,
         ball: { x: F0[0], y: F0[1] },
-        pucks: base.pucks.map((p) => { const n = index.get(p.id); return n == null ? p : { ...p, x: F0[2 + n * 2], y: F0[3 + n * 2] }; })
+        pucks: base.pucks.map((p) => {
+          const n = index.get(p.id);
+          return n == null ? p : { ...p, x: F0[2 + n * 2], y: F0[3 + n * 2], anchor: anchored.has(p.id), ready: false, boostReady: false };
+        })
       };
       const arrows = (replay.moves || []).filter((m) => m.power > 0).map((m) => {
         const p = start.pucks.find((q) => q.id === m.id);
@@ -293,7 +313,7 @@
             ball: { x: at(0), y: at(1) },
             pucks: base.pucks.map((p) => {
               const n = index.get(p.id);
-              return n == null ? p : { ...p, x: at(2 + n * 2), y: at(3 + n * 2), boost: boosted.has(p.id) && f < last };
+              return n == null ? p : { ...p, x: at(2 + n * 2), y: at(3 + n * 2), boost: boosted.has(p.id) && f < last, anchor: anchored.has(p.id), ready: false, boostReady: false };
             })
           };
           if (opts.trail) {
@@ -312,7 +332,7 @@
           if (opts.flash && replay.goalFrame != null && f >= replay.goalFrame) {
             scene.flash = Math.max(0, 1 - (f - replay.goalFrame) / (replay.fps * 0.4));
           }
-          if (f >= last) { draw(); raf = 0; return; }
+          if (f >= last) { draw(); raf = 0; opts.onDone?.(); return; }
         }
         draw();
         raf = requestAnimationFrame(tick);

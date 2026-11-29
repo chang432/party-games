@@ -51,6 +51,7 @@ class Room extends BaseRoom {
     this.moves = new Map();
     this.aims = new Map(); // live, not-yet-locked aim per player (teammates see it as it moves)
     this.replay = null;
+    this.lastTurn = null; // the previous turn, for phones' "replay last turn" button
     this.lastGoal = null;
     this.goalReplay = null;
     this.winner = null;
@@ -161,6 +162,8 @@ class Room extends BaseRoom {
     if (boost && this.boostIn(player) > 0) return { ok: false, error: 'Your boost isn’t charged yet.' };
     const move = { angle: Math.atan2(Math.sin(angle), Math.cos(angle)), power: Math.round(power * 1000) / 1000 };
     if (boost) move.boost = true;
+    // "Lock in place": don't move, but be much heavier this turn (defence).
+    if (payload?.anchor && move.power === 0) { move.angle = 0; move.anchor = true; }
     this.moves.set(player.id, move);
     if (!this.checkAllReady()) this.broadcast();
     return { ok: true };
@@ -235,7 +238,8 @@ class Room extends BaseRoom {
     if (this.connected.length === 0) return;
     const pucks = this.list.filter((p) => this.pos.has(p.id)).map((p) => {
       const at = this.pos.get(p.id);
-      const move = this.moves.get(p.id) || { angle: 0, power: 0 }; // no move → stay put
+      // No move (timed out or disconnected) → locked in place: stays put and is heavy this turn.
+      const move = this.moves.get(p.id) || { angle: 0, power: 0, anchor: true };
       return { id: p.id, team: p.team, x: at.x, y: at.y, ...move };
     });
     const result = simulate(pucks, this.ball);
@@ -254,10 +258,12 @@ class Room extends BaseRoom {
       ids: result.ids,
       frames: result.frames,
       goalFrame: result.goal ? result.goal.frame : null,
-      moves: pucks.map((p) => ({ id: p.id, angle: p.angle, power: p.power, boost: Boolean(p.boost) })),
+      moves: pucks.map((p) => ({ id: p.id, angle: p.angle, power: p.power, boost: Boolean(p.boost), anchor: Boolean(p.anchor) })),
       startedAt: Date.now()
     };
     this.replayResult = result;
+    const { startedAt, ...turn } = this.replay;
+    this.lastTurn = { ...turn, turn: this.turn };
     this.phase = 'playing';
     const ms = REVEAL_MS + ((result.frames.length - 1) / result.fps) * 1000 + REPLAY_PAD_MS;
     this.setTimer(dur(ms), () => this.afterReplay());
@@ -325,6 +331,9 @@ class Room extends BaseRoom {
       case 'player:move': return this.setMove(player, payload);
       case 'player:unmove': return this.unsetMove(player);
       case 'player:aim': return this.setAim(player, payload);
+      case 'player:lastturn':
+        // Fetched on demand so the frames don't ride along on every state update.
+        return this.lastTurn ? { ok: true, replay: this.lastTurn } : { ok: false, error: 'No turn to replay yet.' };
       case 'player:team': return this.setTeam(player, payload?.team);
       default: return false;
     }
@@ -373,6 +382,7 @@ class Room extends BaseRoom {
       ball: this.ball,
       replay,
       goalReplay,
+      lastTurn: this.phase === 'planning' && this.lastTurn ? this.lastTurn.turn : null,
       lastGoal: this.phase === 'goal' || this.phase === 'end' ? this.lastGoal : null,
       winner: this.winner
     };

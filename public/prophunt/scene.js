@@ -1207,11 +1207,13 @@ export function createWorld(opts = {}) {
   }
 
   const decoys = new Map();
+  let furnitureVisible = opts.furnitureVisible !== false;
   const place = (d) => {
     const m = makeProp(d.prop);
     m.position.set(d.x, d.y, d.z);
     m.rotation.y = d.yaw;
     m.userData.decoy = d;
+    m.visible = furnitureVisible;
     scene.add(m);
     decoys.set(d.id, m);
     return m;
@@ -1239,7 +1241,14 @@ export function createWorld(opts = {}) {
   /** Per-frame animation of the world itself (the bunnies). */
   const update = (dt) => bunnies.update(dt);
 
-  return { scene, sun, decoys, setDrops, setLayout, update };
+  /** Show or hide every decoy (the TV hides them in its overview). */
+  function setFurnitureVisible(v) {
+    if (v === furnitureVisible) return;
+    furnitureVisible = v;
+    for (const m of decoys.values()) m.visible = v;
+  }
+
+  return { scene, sun, decoys, setDrops, setLayout, setFurnitureVisible, update };
 }
 
 export function createRenderer(canvas, opts = {}) {

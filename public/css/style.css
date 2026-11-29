@@ -866,3 +866,16 @@ body.tk-playing #app.phone { max-width: none; padding: 0; min-height: 100dvh; }
 .ph-rotate { position: absolute; left: 1rem; right: 1rem; bottom: calc(44% + 0.6rem); z-index: 4; display: flex; align-items: center; gap: 0.6rem; padding: 0.35rem 0.9rem; border-radius: 999px; background: rgba(0, 0, 0, 0.5); font-weight: 900; font-size: 1.2rem; }
 .ph-rotate[hidden] { display: none; }
 .ph-rotate input { flex: 1; height: 2rem; accent-color: #ffb627; touch-action: none; }
+
+/* Prop Hunt: TV chase cam, and found props watching the others */
+.ph-cam { display: flex; align-items: center; gap: 0.4em; }
+.ph-cam-btn { padding: 0.35em 0.7em; min-width: 0; }
+.ph-cam-btn.on { background: var(--accent); color: var(--card-ink); }
+.ph-cam-label { flex: 1; text-align: center; font-weight: 900; }
+.ph-cam-tag { position: absolute; top: 0.8em; left: 0.8em; padding: 0.3em 0.8em; border-radius: 999px; background: rgba(214, 58, 58, 0.9); font-weight: 900; }
+.ph-cam-tag[hidden] { display: none; }
+.ph-watch { position: absolute; top: calc(56% + 0.5rem); left: 0.6rem; right: 0.6rem; z-index: 4; display: flex; flex-direction: column; gap: 0.4rem; padding: 0.6rem; border-radius: 16px; background: rgba(0, 0, 0, 0.4); text-align: center; }
+.ph-watch-title { font-weight: 800; font-size: 0.85rem; color: var(--muted); }
+.ph-watch-row { display: flex; align-items: center; gap: 0.5rem; }
+.ph-watch-btn { padding: 0.5rem 1rem; min-width: 0; }
+.ph-watch-name { flex: 1; font-size: 1rem; }

@@ -125,6 +125,7 @@ let target = null; // decoy the prop is pointing at
 let hurt = 0;
 let recoil = 0;
 let pickerOpen = false;
+let watchId = null; // when you've been found: which hidden prop you're watching
 const myHop = {}; // hop state when you're a bunny
 let solidsKey = '';
 let solids = World.STATIC_SOLIDS; // layout + dropped decoys
@@ -409,8 +410,43 @@ function stepSim(dt) {
   }
 }
 
+/** Hidden props you can watch once you've been found (alive props in the latest snapshot). */
+function watchable() {
+  return [...others].filter(([, o]) => o.pi >= 0).map(([id]) => id).sort();
+}
+function cycleWatch(dir) {
+  const ids = watchable();
+  if (!ids.length) { watchId = null; return; }
+  const i = ids.indexOf(watchId);
+  watchId = ids[(i < 0 ? 0 : i + dir + ids.length) % ids.length];
+  updateWatch();
+}
+function updateWatch() {
+  const el = $('#ph-watch-name');
+  if (!el) return;
+  const ids = watchable();
+  if (!ids.includes(watchId)) watchId = ids[0] ?? null;
+  const o = watchId && others.get(watchId);
+  el.textContent = o ? `${nameOf(watchId)} · ${PROPS[o.pi].emoji} ${PROPS[o.pi].name}` : 'Nobody left to watch';
+}
+
 function placeCamera() {
   const { camera } = gfx;
+  // Found props watch a hidden teammate from behind, seeing what they see.
+  const watched = !isHunter() && state.me.alive === false && watchId ? others.get(watchId) : null;
+  if (watched) {
+    const p = PROPS[watched.pi];
+    const dir = World.lookDir(watched.yaw, watched.pitch);
+    const tgt = [watched.x, watched.y + Math.max(0.35, p.size[1] * 0.75), watched.z];
+    const want = 1.5 + Math.max(...p.size) * 1.3;
+    const back = [-dir[0], -dir[1], -dir[2]];
+    const dist = Math.max(0.3, Math.min(want, World.rayMap(tgt, back, want).dist - 0.2));
+    camera.fov = 72;
+    camera.position.set(tgt[0] + back[0] * dist, tgt[1] + back[1] * dist, tgt[2] + back[2] * dist);
+    camera.rotation.set(watched.pitch, watched.yaw, 0);
+    camera.updateProjectionMatrix();
+    return;
+  }
   const dir = World.lookDir(me.yaw, me.pitch);
   if (isHunter()) {
     camera.fov = 78;
@@ -492,6 +528,7 @@ function loop() {
   const dt = Math.min(0.1, (now - lastFrame) / 1000);
   lastFrame = now;
   stepSim(dt);
+  if (state.me.alive === false && !isHunter()) updateWatch();
   drawFrame(dt);
   updateButtons();
   requestAnimationFrame(loop);
@@ -642,17 +679,18 @@ function picker(s) {
 function gameScreen(s) {
   const g = ensureGfx();
   const hunter = isHunter();
-  const stick = h('div', { class: 'tk-stick' }, h('div', { class: 'tk-ring' }), h('div', { class: 'tk-knob' }), h('span', { class: 'tk-hint', text: 'move' }));
+  const found = !hunter && s.me.alive === false;
+  const stick = h('div', { class: 'tk-stick' }, h('div', { class: 'tk-ring' }), h('div', { class: 'tk-knob' }), !found && h('span', { class: 'tk-hint', text: 'move' }));
   const look = h('div', { class: 'tk-look' },
-    h('span', { class: 'tk-hint', text: 'drag to look' }),
+    !found && h('span', { class: 'tk-hint', text: 'drag to look' }),
     hunter && h('button', { class: 'tk-fire ph-fire', id: 'ph-fire', type: 'button', 'aria-label': 'Fire', onpointerdown: (e) => { e.preventDefault(); fire(); } },
       h('span', { text: '🔫' }), h('span', { id: 'ph-ammo', class: 'tk-boost-count' })),
-    h('button', { class: `tk-fire ph-jump${hunter ? ' small' : ''}`, type: 'button', 'aria-label': 'Jump', onpointerdown: (e) => { e.preventDefault(); jump(); } },
+    !found && h('button', { class: `tk-fire ph-jump${hunter ? ' small' : ''}`, type: 'button', 'aria-label': 'Jump', onpointerdown: (e) => { e.preventDefault(); jump(); } },
       h('span', { text: '⤒' }), h('span', { class: 'tk-boost-count', text: 'JUMP' })));
   attachStick(stick);
   attachLook(look);
   if (!g.lookAttached) { attachLook(g.canvas); g.lookAttached = true; }
-  const toolbar = !hunter && h('div', { class: 'ph-tools' },
+  const toolbar = !hunter && !found && h('div', { class: 'ph-tools' },
     s.phase === 'hide' && h('button', { class: 'ph-tool', type: 'button', text: '🎭 Pick', onclick: () => { pickerOpen = !pickerOpen; $('#ph-picker').hidden = !pickerOpen; } }),
     h('button', { class: 'ph-tool hot', id: 'ph-become', type: 'button', onclick: () => morph() }),
     h('button', { class: 'ph-tool', id: 'ph-lock', type: 'button', onclick: toggleLock }),
@@ -676,7 +714,7 @@ function gameScreen(s) {
     hunter && h('div', { class: 'ph-cross' }),
     !hunter && h('div', { class: 'ph-cross ph-cross-prop' }),
     h('div', { class: 'tk-hud' },
-      h('span', { class: 'tk-role', text: hunter ? '🔫 HUNTER' : `${prop.emoji} ${prop.name.toUpperCase()}` }),
+      h('span', { class: 'tk-role', text: hunter ? '🔫 HUNTER' : found ? '💀 FOUND' : `${prop.emoji} ${prop.name.toUpperCase()}` }),
       h('span', { class: 'tk-hp', id: 'ph-hp', text: hudStatus(s) }),
       hunter && h('span', { class: 'tk-role', id: 'ph-hud-ammo' }),
       h('span', { class: 'timer', 'data-timer': '' })),
@@ -694,10 +732,12 @@ function gameScreen(s) {
     !hunter && picker(s),
     h('button', { class: 'tk-reset', type: 'button', text: '⟲ Reset view', onpointerdown: (e) => e.stopPropagation(), onclick: resetView }),
     h('div', { class: 'tk-rotate' }, h('div', { class: 'tk-reveal-emoji', text: '📱' }), h('h2', { text: 'Turn your phone upright' }), h('p', { text: 'Prop Hunt is played in portrait.' })),
-    h('div', { id: 'ph-dead', class: 'tk-reveal tk-dead', hidden: s.me.alive !== false },
-      h('div', { class: 'tk-reveal-emoji', text: '💀' }),
-      h('h2', { text: 'You were found!' }),
-      h('p', { text: 'Watch the TV to see if your team survives.' })),
+    found && h('div', { class: 'ph-watch' },
+      h('div', { class: 'ph-watch-title', text: '💀 You were found! Watching the props still hidden:' }),
+      h('div', { class: 'ph-watch-row' },
+        h('button', { class: 'btn ghost ph-watch-btn', type: 'button', text: '◀', onclick: () => cycleWatch(-1) }),
+        h('b', { id: 'ph-watch-name', class: 'ph-watch-name' }),
+        h('button', { class: 'btn ghost ph-watch-btn', type: 'button', text: '▶', onclick: () => cycleWatch(1) }))),
     reveal,
     blind
   );

@@ -400,9 +400,10 @@ class Room extends BaseRoom {
     const entry = (p) => [p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.yaw), r2(p.pitch), this.isHunter(p) ? -1 : PROP_INDEX[p.prop], r2(p.propYaw)];
     const hunters = this.list.filter((p) => this.isHunter(p) && !p.fled).map(entry);
     const props = this.aliveProps.map(entry);
-    // The TV never shows props (everyone can see it); hunters don't get them while blindfolded.
-    if (this.hostSocketId) this.emit(this.hostSocketId, 'snap', { p: hunters });
+    // Nobody gets props' positions while they hide except the props. During the hunt the TV gets
+    // them too, but only draws them in its chase cam (what that hunter could see anyway).
     const forHunters = this.phase === 'hunt' ? [...hunters, ...props] : hunters;
+    if (this.hostSocketId) this.emit(this.hostSocketId, 'snap', { p: forHunters });
     const forProps = [...hunters, ...props];
     for (const p of this.players.values()) {
       if (p.socketId) this.emit(p.socketId, 'snap', { p: this.isHunter(p) ? forHunters : forProps });

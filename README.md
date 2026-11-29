@@ -121,7 +121,8 @@ A 3D hide-and-seek (Three.js, smooth lighting and shadows) on a suburban street.
 - **Hunting (2/3/4 min):** hunters have 100 bullets and get 10 back for each prop they find. A hit on a player sprays blood. A hit on furniture just splinters it and wastes the bullet.
 - **Winning:** hunters win by finding every prop. Props win if anyone is still hidden at the buzzer, or if the hunters run out of ammo.
 - **Views:** props play in third person so they can see how well they blend in; hunters play in first person.
-- **TV:** shows an orbiting overview of the map with hunters, shots and blood, but never props or furniture.
+- **TV:** shows an orbiting overview of the map with hunters, shots and blood, but no props or furniture. During the hunt, ◀ ▶ (or ← →, or the mouse wheel) switch to a third-person chase camera behind each hunter, which does show what's around them, and 🔁 (or A) cycles cameras automatically.
+- **Found props:** instead of a game-over screen, they watch the props still hidden from behind, cycling with ◀ ▶.
 - **Phones:** portrait only, with the same ⟲ Reset view button as Turkey Hunt.
 - **Explore mode (for testing):** the TV lobby's 🗺️ **Explore the map** button opens a solo page in a new tab. You can walk or fly around, try on any prop, open a showroom of every prop along the street (G), place props anywhere (N, with Z to undo and X to clear), show collision boxes (B), fire test shots (T) and shuffle the furniture like a new round does (L or the 🎲 New layout button). Add `?at=x,y,z,yaw,pitch` to the page address to start at a specific spot.
 - **Three.js:** a copy is kept in `public/vendor/three/` (MIT), so there is still no build step.

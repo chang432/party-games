@@ -148,7 +148,7 @@ test('start: half hunt, half hide; hunters are blindfolded while props hide', ()
   sent.length = 0;
   room.sendSnapshot();
   assert.ok(propIds.every((id) => snapFor(h.socketId).includes(id)), 'hunters see props once the hunt starts');
-  assert.ok(!snapFor('host').some((id) => propIds.includes(id)), 'the TV still never shows props');
+  assert.ok(propIds.every((id) => snapFor('host').includes(id)), 'the TV gets them for its chase cam once the hunt is on');
   void players;
 });
 

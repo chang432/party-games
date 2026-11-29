@@ -27,7 +27,8 @@ const AWAY_MS = 15000; // a disconnected prop is out after this long
 const HISTORY_MS = 400;
 const REWIND_MS = 150; // shots also test where a prop was this long ago (what the hunter saw)
 const PROP_INDEX = Object.fromEntries(World.PROPS.map((p, i) => [p.id, i]));
-const START_PROPS = ['crate', 'barrel', 'cardbox', 'chair', 'trash', 'plant', 'bucket', 'cone'];
+// Everyone starts as a random prop (anything but the two huge ones, which barely fit indoors).
+const START_PROPS = World.PROPS.map((p) => p.id).filter((id) => id !== 'car' && id !== 'sofa');
 
 /** Half the room hunts (rounded down), the rest hide. */
 const hunterCount = (players) => Math.max(1, Math.floor(players / 2));
@@ -127,7 +128,7 @@ class Room extends BaseRoom {
       Object.assign(p, {
         x, y, z, yaw: hunter ? Math.PI / 4 : 0, pitch: 0, alive: true, fled: false, kills: 0, shots: 0,
         prop: hunter ? null : pick(START_PROPS), propYaw: 0, ammo: hunter ? RULES.ammo : 0,
-        decoysLeft: hunter ? 0 : RULES.decoys, switchesLeft: hunter ? 0 : RULES.switches, lastMoveAt: Date.now(), lastFireAt: 0, lastMorphAt: 0, history: []
+        decoysLeft: hunter ? 0 : RULES.decoys, switchesLeft: hunter ? 0 : RULES.switches, hideSwapsLeft: hunter ? 0 : RULES.hideSwaps, lastMoveAt: Date.now(), lastFireAt: 0, lastMorphAt: 0, history: []
       });
       if (!hunter) {
         p.hp = this.maxHp(p.prop);
@@ -342,6 +343,7 @@ class Room extends BaseRoom {
     const now = Date.now();
     const hunting = this.phase === 'hunt';
     if (hunting && !(p.switchesLeft > 0)) return { ok: false, error: 'No switches left this round!' };
+    if (!hunting && !(p.hideSwapsLeft > 0)) return { ok: false, error: 'No swaps left until the hunt starts!' };
     if (hunting && now - p.lastMorphAt < RULES.morphCooldownMs) return { ok: false, error: 'Power recharging…' };
     const body = World.propBody(propId);
     const spot = World.freeSpotNear(p.x, p.y, p.z, body, this.solids);
@@ -350,11 +352,11 @@ class Room extends BaseRoom {
     p.prop = propId;
     p.propYaw = World.normAngle(yaw);
     p.hp = Math.max(1, Math.ceil(frac * this.maxHp(propId) - 1e-9));
-    if (hunting) { p.lastMorphAt = now; p.switchesLeft -= 1; }
+    if (hunting) { p.lastMorphAt = now; p.switchesLeft -= 1; } else p.hideSwapsLeft -= 1;
     Object.assign(p, spot);
     p.history = [];
     this.broadcast();
-    return { ok: true, prop: propId, yaw: p.propYaw, x: p.x, y: p.y, z: p.z, switchesLeft: p.switchesLeft };
+    return { ok: true, prop: propId, yaw: p.propYaw, x: p.x, y: p.y, z: p.z, switchesLeft: p.switchesLeft, hideSwapsLeft: p.hideSwapsLeft };
   }
 
   /** A prop leaves a perfect copy of itself behind (a decoy that doesn't bleed). */
@@ -500,6 +502,7 @@ class Room extends BaseRoom {
       ammo: hunter ? p.ammo : null,
       decoysLeft: p.decoysLeft,
       switchesLeft: hunter ? 0 : p.switchesLeft,
+      hideSwapsLeft: hunter ? 0 : p.hideSwapsLeft,
       morphIn: !hunter && this.phase === 'hunt' ? Math.max(0, RULES.morphCooldownMs - (Date.now() - p.lastMorphAt)) : 0
     };
     // Props know who their teammates are disguised as.

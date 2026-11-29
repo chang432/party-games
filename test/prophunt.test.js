@@ -62,6 +62,7 @@ test('world: 41 props, furniture fits the map, spawns are free, stairs lead upst
     for (const m of World.BOXES) assert.ok(!overlap(box, m), `${d.id} (${d.prop}) is inside the map`);
   }
   for (const s of World.PROP_SPAWNS) assert.equal(World.collides(...s, World.propBody('crate'), World.STATIC_SOLIDS), null);
+  for (const d of World.DECOYS) assert.ok(!World.DOORWAYS.some((dw) => overlap(World.propAABB(d.prop, d.x, d.y, d.z, d.yaw), dw)), `${d.id} (${d.prop}) blocks an entrance`);
   for (const s of World.HUNTER_SPAWNS) assert.equal(World.collides(...s, World.HUNTER_BODY, World.STATIC_SOLIDS), null);
   // Walk up both staircases.
   for (const [x, z] of [[5.8, 21.5], [38.3, 26.5]]) {
@@ -205,10 +206,15 @@ test('shooting furniture just wastes a bullet; running dry hands the props the w
 test('morphing: pick anything while hiding, copy what you point at during the hunt', () => {
   const { room } = setup(['a', 'b']);
   const { prop } = begin(room, 'hide');
+  assert.equal(prop.hideSwapsLeft, RULES.hideSwaps);
   assert.equal(room.morph(prop, { prop: 'fridge' }).ok, true);
   assert.equal(prop.prop, 'fridge');
   assert.equal(prop.hp, World.PROP_BY_ID.fridge.hp);
   assert.equal(room.morph(prop, { prop: 'nope' }).ok, false);
+  // a few swaps while hiding, then no more until the hunt
+  for (let i = 1; i < RULES.hideSwaps; i++) assert.equal(room.morph(prop, { prop: i % 2 ? 'barrel' : 'fridge' }).ok, true);
+  assert.equal(room.morph(prop, { prop: 'mug' }).error, 'No swaps left until the hunt starts!');
+  assert.equal(room.playerView(prop).me.hideSwapsLeft, 0);
   room.clearTimer();
   room.beginHunt();
   assert.equal(room.morph(prop, { prop: 'mug' }).ok, false, 'no free picks once the hunt starts');
@@ -319,6 +325,8 @@ test('every round shuffles the furniture into a fresh, valid layout that every s
       for (let j = i + 1; j < boxes.length; j++) assert.ok(!overlap(b, boxes[j]), `seed ${seed}: decoys ${i} and ${j} overlap`);
     });
     for (const sp of World.PROP_SPAWNS) assert.equal(World.collides(...sp, World.propBody('crate'), L.solids), null);
+    // No decoy ever sits in a doorway, stairway or other entrance.
+    boxes.forEach((b, i) => assert.ok(!World.DOORWAYS.some((dw) => overlap(b, dw)), `seed ${seed}: ${L.decoys[i].prop} blocks an entrance`));
     for (const sp of World.HUNTER_SPAWNS) assert.equal(World.collides(...sp, World.HUNTER_BODY, L.solids), null);
     // The big furniture stays put.
     L.decoys.forEach((d, i) => { if (['couch', 'sofa', 'tv', 'fridge', 'piano', 'car'].includes(World.DECOYS[i].prop)) assert.deepEqual(d, World.DECOYS[i]); });
@@ -342,6 +350,17 @@ test('every round shuffles the furniture into a fresh, valid layout that every s
   sent.length = 0;
   room.attach(room.list[0], 'sock-again');
   assert.ok(sent.some((m) => m.sid === 'sock-again' && m.event === 'layout'));
+});
+
+test('props start as a random prop', () => {
+  const seen = new Set();
+  for (let i = 0; i < 12; i++) {
+    const { room } = setup(['a', 'b']);
+    const { prop } = begin(room, 'hide');
+    seen.add(prop.prop);
+    assert.ok(World.PROP_BY_ID[prop.prop] && !['car', 'sofa'].includes(prop.prop));
+  }
+  assert.ok(seen.size >= 4, `varied starting props (${[...seen]})`);
 });
 
 test('hunters carry plenty of ammo', () => {

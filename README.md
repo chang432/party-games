@@ -111,11 +111,11 @@ A 3D hide-and-seek (Three.js, smooth lighting and shadows) on a suburban street.
 - **Bunnies:** they hop around the back yards purely for decoration.
 
 - **Teams:** half the room hunts (rounded down), the rest are props. Sides swap each round.
-- **Hiding (20/30/45 s):** props pick a disguise from 41 objects, from a mug to a car (or a hopping bunny), and hide among about 300 identical decoys. Hunters are blindfolded.
-- **A new layout every round:** loose clutter moves around its room and is sometimes swapped for something that suits the spot. Big furniture like couches, TVs and cars stays put.
+- **Hiding (20/30/45 s):** each prop starts as a random one of 41 objects, from a mug to a car (or a hopping bunny), and can swap 3 times while hiding among about 225 identical decoys. Hunters are blindfolded.
+- **A new layout every round:** loose clutter moves around its room and is sometimes swapped for something that suits the spot. It never blocks a doorway, stairway or other entrance. Big furniture like couches, TVs and cars stays put.
 - **Size matters:** small props are quick but take 2 hits, medium take 3, and large ones are slow but take 4.
 - **Prop powers:**
-  - ✨ **Become** turns you into whatever prop you're pointing at. While hiding you can switch as often as you like; once the hunt starts you get 2 switches, with a 5 s recharge.
+  - ✨ **Become** turns you into whatever prop you're pointing at. You get 3 swaps while hiding, then 2 switches once the hunt starts, with a 5 s recharge.
   - 🔓 **Lock** stops your prop turning as you move, and brings up a slider to rotate it by hand.
   - 👥 **Decoy** drops a fake copy of yourself (2 per round).
 - **Hunting (2/3/4 min):** hunters have 100 bullets and get 10 back for each prop they find. A hit on a player sprays blood. A hit on furniture just splinters it and wastes the bullet.

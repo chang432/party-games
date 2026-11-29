@@ -23,7 +23,8 @@
     fireCooldownMs: 380,
     shotRange: 45,
     morphCooldownMs: 5000,
-    switches: 2, // times a prop can change disguise once the hunt starts (picking while hiding is free)
+    hideSwaps: 3, // disguise changes allowed while hiding (everyone starts as a random prop)
+    switches: 2, // and once the hunt is on
     morphRange: 7,
     decoys: 2, // fake copies a prop can drop
     worldTop: 9
@@ -368,6 +369,29 @@
     ['poster', 67.68, 1.6, 34.5, Q, 1], ['poster', 63, 1.9, 39.68, 0, 4]
   ].map(([kind, x, y, z, yaw, variant], i) => ({ id: `f${i}`, kind, x, y, z, yaw, variant }));
 
+  // Big furniture that defines a room: never thinned out, and never moved by the round shuffle.
+  const ANCHORED = new Set(['couch', 'sofa', 'tv', 'bookshelf', 'fridge', 'washer', 'piano', 'clock', 'armchair', 'car',
+    'doghouse', 'microwave', 'lamp', 'chair', 'stool', 'speaker', 'hydrant']);
+
+  /**
+   * Keep about three quarters of the decoys: drop an even spread of the loose clutter (never big
+   * furniture, and never part of a stack, so nothing is left floating).
+   */
+  function thinOut(list) {
+    const KEEP = 0.75;
+    const top = (e) => e[2] + PROP_BY_ID[e[0]].size[1];
+    const near = (a, b) => Math.abs(a[1] - b[1]) < 0.6 && Math.abs(a[3] - b[3]) < 0.6;
+    const stacked = list.map((e) => list.some((o) => o !== e && near(e, o) && (Math.abs(o[2] - top(e)) < 0.03 || Math.abs(e[2] - top(o)) < 0.03)));
+    const firstOf = new Set(PROPS.map((p) => list.findIndex((e) => e[0] === p.id))); // every prop keeps at least one decoy
+    const droppable = list.map((e, i) => !ANCHORED.has(e[0]) && !stacked[i] && !firstOf.has(i));
+    const target = Math.round(list.length * (1 - KEEP));
+    const candidates = list.map((_, i) => i).filter((i) => droppable[i]);
+    const step = candidates.length / target;
+    const drop = new Set();
+    for (let k = 0; k < target && k * step < candidates.length; k++) drop.add(candidates[Math.floor(k * step + step / 2)]);
+    return list.filter((_, i) => !drop.has(i));
+  }
+
   /** A prop tucked into a corner of most maze cells. */
   function mazeDecoys() {
     const { x0, z0, cell, cols, rows } = MAZE;
@@ -376,6 +400,7 @@
     let k = 0;
     for (let c = 0; c < cols; c++) for (let r = 0; r < rows; r++) {
       if ((c * 7 + r * 3) % 5 === 4) continue; // leave some cells empty
+      if ((c === 0 && r === rows - 1) || (c === 4 && r === 0)) continue; // keep the way in and out clear
       const prop = kinds[(c * 5 + r * 11 + k++) % kinds.length];
       const size = PROP_BY_ID[prop].size;
       const half = Math.max(size[0], size[2]) / 2;
@@ -391,10 +416,10 @@
   // [prop, x, y (what it stands on), z, yaw]
   const Q2 = Q / 2;
   const AD = (prop, x, y, z, yaw) => [prop, x + AX, y, z + AZ, yaw];
-  const DECOYS = [
+  const ALL_DECOYS = [
     // house A living room
     AD('couch', 10.5, 0, 7.5, Q), AD('lamp', 10.5, 0, 6.0, 0), AD('tv', 4.0, 0.5, 7.5, -Q),
-    AD('mug', 10.45, 0.55, 9.05, 0.4), AD('books', 8.6, 0.42, 7.7, 0.3), AD('armchair', 14.8, 0, 4.6, -Q - 0.4),
+    AD('mug', 10.45, 0.55, 9.05, 0.4), AD('books', 8.6, 0.42, 7.7, 0.3), AD('armchair', 14.0, 0, 5.6, -Q - 0.4),
     AD('lamp', 4.3, 0, 1.2, 0), AD('ball', 12.5, 0, 3.4, 0), AD('duck', 5.0, 0, 9.3, 2.2), AD('trash', 15.3, 0, 7.6, 0),
     AD('plant', 9.6, 0, 1.0, 0), AD('plant', 15.4, 0, 9.3, 0),
     AD('piano', 6.5, 0, 0.72, Math.PI), AD('stool', 6.5, 0, 1.45, 0), AD('clock', 15.6, 0, 0.65, Math.PI), AD('beanbag', 6.2, 0, 4.0, 0.3),
@@ -402,22 +427,22 @@
     // study
     AD('bookshelf', 9.5, 0, 13.4, 0), AD('bookshelf', 10.6, 0, 13.4, 0), AD('bookshelf', 15.6, 0, 11.9, Q),
     AD('chair', 13, 0, 12.75, Math.PI), AD('books', 12.6, 0.76, 13.5, 0.2), AD('mug', 13.5, 0.76, 13.4, 0),
-    AD('lamp', 14.4, 0, 13.4, 0), AD('plant', 15.3, 0, 13.25, 0), AD('cardbox', 4.2, 0, 12.8, 0.2),
-    AD('armchair', 5.6, 0, 11.6, Q / 2), AD('books', 7.5, 0, 13.4, -0.3),
+    AD('lamp', 14.4, 0, 13.4, 0), AD('plant', 15.3, 0, 13.25, 0), AD('cardbox', 3.7, 0, 13.3, 0.2),
+    AD('armchair', 5.0, 0, 12.2, Q / 2), AD('books', 8.6, 0, 13.5, -0.3),
     AD('globe', 13.05, 0.76, 13.47, 0), AD('guitar', 3.6, 0, 10.4, 0),
     // house A kitchen and bathroom
     AD('fridge', 13.2, 0, 27.1, 0), AD('washer', 14.3, 0, 26.0, -Q), AD('trash', 3.9, 0, 26.9, 0),
-    AD('chair', 6, 0, 18.4, 0), AD('chair', 8, 0, 18.4, 0), AD('chair', 10, 0, 18.4, 0.1),
+    AD('chair', 6.2, 0, 18.4, 0), AD('chair', 8, 0, 18.4, 0), AD('chair', 10, 0, 18.4, 0.1),
     AD('chair', 7, 0, 21.7, Math.PI), AD('chair', 9.5, 0, 21.7, Math.PI - 0.15),
     AD('mug', 6.5, 0.95, 27.0, 0), AD('mug', 7.5, 0.95, 20.1, 1), AD('books', 10.5, 0.95, 27.0, -0.2),
     AD('bucket', 14.8, 0, 16, 0), AD('plant', 4.1, 0, 19.9, 0), AD('trash', 3.9, 0, 15.0, 0), AD('bucket', 2.6, 0, 14.75, 0),
-    AD('duck', 2.4, 0, 17.2, 2.6), AD('cardbox', 15, 0, 22.5, Q), AD('cardbox', 15, 0.55, 22.5, Q + 0.2),
+    AD('duck', 2.4, 0, 17.2, 2.6), AD('cardbox', 15, 0, 23.0, Q), AD('cardbox', 15, 0.55, 23.0, Q + 0.2),
     AD('duck', 5.4, 0.95, 26.9, 0.8),
     AD('microwave', 8.3, 0.95, 27.0, 0), AD('stool', 11.6, 0, 20, 0), AD('stool', 11.6, 0, 19.2, 0.4), AD('laundry', 3.9, 0, 16.4, 0),
     AD('crate', 2.4, 0, 24.2, 0.1), AD('cardbox', 2.4, 0.9, 24.2, 0.3), AD('cardbox', 2.6, 0, 21.4, 0), AD('bucket', 3.9, 0, 25, 0),
     // house A bedroom
     AD('duck', 14.6, 0.6 + 3, 4.0, 1), AD('chair', 11.5, 3, 1.5, 0), AD('books', 11.1, 3.76, 0.7, 0.2), AD('mug', 12, 3.76, 0.8, 0),
-    AD('lamp', 15.5, 3, 13.4, 0), AD('cardbox', 10, 3, 13.3, 0.1), AD('ball', 12.5, 3, 9.5, 0), AD('tire', 14.8, 3, 11, 0),
+    AD('lamp', 15.5, 3, 13.4, 0), AD('cardbox', 13.5, 3, 13.3, 0.1), AD('ball', 12.5, 3, 9.5, 0), AD('tire', 14.8, 3, 11, 0),
     AD('trash', 9.7, 3, 1.0, 0), AD('plant', 15.5, 3, 7.2, 0),
     AD('teddy', 15.5, 3.6, 4.4, -Q), AD('guitar', 12.4, 3, 13.88, 0), AD('laundry', 10.2, 3, 9.0, 0.2),
     // house A study
@@ -466,7 +491,7 @@
     ['bike', 11.6, 0, 53, 0], ['toolbox', 10.45, 0.92, 52.4, Q], ['gascan', 10.45, 0.92, 53.2, Q], ['teddy', 34, 3.4, 50.2, 0.4],
     // treehouse
     ['chair', 35.9, 3.4, 54.1, Math.PI + 0.4], ['books', 32, 3.4, 54.3, 0.3], ['duck', 36, 3.4, 50, 1], ['crate', 32, 3.4, 53.6, 0],
-    ['lamp', 36.3, 3.4, 52.4, 0], ['armchair', 34.6, 3.4, 54.15, 0], ['cardbox', 32.2, 3.4, 49.8, 0.2], ['ball', 33.2, 3.4, 51, 0],
+    ['lamp', 36.3, 3.4, 52.4, 0], ['armchair', 34.6, 3.4, 54.15, 0], ['cardbox', 33.2, 3.4, 49.6, 0.2], ['ball', 33.2, 3.4, 51, 0],
     ['plant', 36.2, 3.4, 50.9, 0], ['bucket', 31.6, 3.4, 52.4, 0],
     // house B living/kitchen
     ['sofa', 50.5, 0, 29.45, 0], ['tv', 50.5, 0.5, 20.6, Math.PI], ['beanbag', 52.8, 0, 24, 0.4], ['clock', 65.5, 0, 29.7, 0],
@@ -475,9 +500,9 @@
     ['chair', 60.3, 0, 24.2, Math.PI], ['chair', 61.7, 0, 24.2, Math.PI], ['chair', 60.3, 0, 25.8, 0], ['chair', 61.7, 0, 25.8, 0],
     ['trash', 66.4, 0, 21, 0], ['plant', 46.8, 0, 20.8, 0], ['mug', 67.3, 0.95, 23, 0], ['books', 67.3, 0.95, 26, Q],
     ['mug', 61.3, 0.76, 25.1, 0], ['cardbox', 57.5, 0, 22, 0.3],
-    ['bookshelf', 53.78, 0, 22, Q], ['bookshelf', 54.42, 0, 28.6, -Q], ['plant', 57.2, 0, 29.6, 0],
+    ['bookshelf', 53.78, 0, 22, Q], ['bookshelf', 54.42, 0, 27.8, -Q], ['plant', 57.2, 0, 29.6, 0],
     // house B bedrooms and bathroom
-    ['lamp', 47, 0, 39.2, 0], ['cardbox', 53, 0, 31.3, 0], ['ball', 51, 0, 34, 0], ['chair', 52.5, 0, 38.6, Math.PI],
+    ['lamp', 47, 0, 39.2, 0], ['cardbox', 51.5, 0, 30.7, 0], ['ball', 51, 0, 34, 0], ['chair', 52.5, 0, 38.6, Math.PI],
     ['duck', 49.2, 0.6, 38.9, 0.5], ['books', 52.2, 0.76, 39.4, 0.1], ['teddy', 48.6, 0.6, 38.2, 0], ['globe', 52.9, 0.76, 39.35, 0],
     ['guitar', 64, 0, 30.35, Math.PI], ['laundry', 56.5, 0, 34, 0],
     ['washer', 55, 0, 36.5, Q], ['bucket', 59.4, 0, 35, 0], ['duck', 57.4, 0.55, 38.9, 2], ['trash', 55.8, 0, 33, 0],
@@ -489,7 +514,8 @@
     ['trash', 47, 3.25, 39, 0], ['bucket', 62, 3.25, 27, 0], ['sofa', 53, 3.25, 38.9, 0], ['speaker', 49, 3.25, 21, 0],
     // house B back yard, outside the maze
     ['barrel', 44, 0, 41.5, 0], ['plant', 47, 0, 41.2, 0]
-  ].concat(mazeDecoys()).map(([prop, x, y, z, yaw], i) => ({ id: `d${i}`, prop, x, y, z, yaw }));
+  ].concat(mazeDecoys());
+  const DECOYS = thinOut(ALL_DECOYS).map(([prop, x, y, z, yaw], i) => ({ id: `d${i}`, prop, x, y, z, yaw }));
 
   // Where people start: props inside the two houses, hunters out on the street.
   const PROP_SPAWNS = [
@@ -532,12 +558,29 @@
   /** The solids for a given set of decoys: the map, fixtures and those decoys. */
   const layoutSolids = (decoys) => [...MAP_SOLIDS, ...decoys.map((d) => propAABB(d.prop, d.x, d.y, d.z, d.yaw))];
 
+  // ---------- doorways: shuffled clutter must never block these ----------
+  // [x0, z0, x1, z1, floor height] — the opening plus about a metre either side.
+  const AD0 = (x0, z0, x1, z1, y = 0) => [x0 + AX, z0 + AZ, x1 + AX, z1 + AZ, y];
+  const DOORWAYS = [
+    // house A
+    AD0(12.3, -1, 14.3, 1.4), AD0(20.8, -1, 29.2, 1.4), AD0(14.8, 26.6, 16.2, 29), AD0(27.8, 26.6, 29.8, 29),
+    AD0(15, 3.8, 17.4, 6.2), AD0(15, 19.8, 17.4, 22.2), AD0(15, 22.8, 17.4, 25.2, 3),
+    AD0(5.8, 12.8, 8.2, 15.2), AD0(5.8, 8.8, 7.6, 11), AD0(3.6, 17.4, 5.8, 19), AD0(3.6, 21.8, 5.8, 23.4),
+    AD0(9.8, 13, 12.2, 15.4, 3), AD0(8, 9.8, 10.2, 11.8, 3), AD0(0.4, 12.4, 3.4, 13.6, 3), AD0(0.4, 2.8, 3.4, 4),
+    AD0(16.8, 8.6, 18.8, 10.8), AD0(25.8, 17.8, 27.8, 20), AD0(33, 7.8, 35.6, 9), AD0(33, 19, 35.6, 20.2, 3),
+    // house B
+    [54.8, 19, 56.8, 21.3, 0], [58, 38.7, 60, 41, 0], [53, 25, 55.2, 26.8, 0], [53.8, 29, 56.2, 31.2, 0],
+    [53, 30.8, 55.2, 32.6, 0], [59, 30.8, 61.2, 32.6, 0], [68, 39, 70.2, 40.2, 0], [66.7, 28.9, 70.2, 30.3, 3.25],
+    // shed, treehouse, maze, fence gap
+    [4.3, 48, 5.9, 50.2, 0], [9.9, 50.2, 12, 51.8, 0], [5.9, 51.8, 8.1, 53.6, 0],
+    [24, 49.8, 31.2, 51.2, 0], [31, 50, 32.2, 51, 3.4],
+    [57.3, 42, 60.7, 44, 0], [44.5, 54.8, 46.5, 58.2, 0], [41.8, 30, 44, 33, 0]
+  ].map(([x0, z0, x1, z1, y]) => ({ min: [x0, y - 0.5, z0], max: [x1, y + 2, z1] }));
+
   // ---------- shuffled layouts: every round moves and swaps the loose clutter ----------
   // Big furniture that defines a room stays put; clutter moves within its room (never through a
   // wall, into a doorway, onto a spawn or into anything else) and is sometimes swapped for another
   // prop that suits the spot: tabletop things for tabletop things, garage junk for garage junk, …
-  const ANCHORED = new Set(['couch', 'sofa', 'tv', 'bookshelf', 'fridge', 'washer', 'piano', 'clock', 'armchair', 'car',
-    'doghouse', 'microwave', 'lamp', 'chair', 'stool', 'speaker', 'hydrant']);
   const SWAPS = {
     tabletop: ['mug', 'books', 'duck', 'teddy', 'globe'],
     indoor: ['ball', 'bucket', 'cardbox', 'laundry', 'plant', 'trash', 'duck', 'books', 'teddy', 'guitar', 'beanbag'],
@@ -628,6 +671,7 @@
           if (boxes.some((b, k) => k !== i && overlaps(box, b, 0.05))) continue;
           if (!supported(prop, x, d.y, z, yaw)) continue;
           if (floor && inDoorway(box)) continue;
+          if (DOORWAYS.some((dw) => overlaps(box, dw))) continue;
           if (SPAWNS.some(([sx, sy, sz]) => Math.abs(sy - d.y) < 1 && Math.hypot(sx - x, sz - z) < 1.0)) continue;
           // Same room: nothing solid between where it was and where it's going.
           const from = [d.x, d.y + 0.2, d.z];
@@ -791,7 +835,7 @@
   }
 
   return {
-    RULES, PROPS, PROP_BY_ID, HUNTER_BODY, BOXES, DECOYS, FIXTURES, makeLayout, packLayout, unpackLayout, layoutSolids, FIXTURE_KINDS, MAP_SOLIDS, fixtureAABB, STATIC_SOLIDS, PROP_SPAWNS, HUNTER_SPAWNS, W, D,
+    RULES, PROPS, PROP_BY_ID, HUNTER_BODY, BOXES, DECOYS, FIXTURES, DOORWAYS, makeLayout, packLayout, unpackLayout, layoutSolids, FIXTURE_KINDS, MAP_SOLIDS, fixtureAABB, STATIC_SOLIDS, PROP_SPAWNS, HUNTER_SPAWNS, W, D,
     propBody, propAABB, turnedHalf, collides, highestTop, step, inBounds, freeSpotNear,
     lookDir, rayAABB, rayProp, rayMap, rayDecoys, normAngle
   };

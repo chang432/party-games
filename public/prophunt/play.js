@@ -270,12 +270,14 @@ function morph(propId = null) {
   if (!payload) { banner('Point at a prop first', 800); return; }
   if (Date.now() < morphReadyAt) { banner('Power recharging…', 700); return; }
   if (state.phase === 'hunt' && !(state.me.switchesLeft > 0)) { banner('No switches left this round!', 900); return; }
+  if (state.phase === 'hide' && !(state.me.hideSwapsLeft > 0)) { banner('No swaps left until the hunt starts!', 1000); return; }
   socket.emit('player:morph', payload, (res) => {
     if (!res?.ok) { banner(res?.error || 'Can’t do that', 900); return; }
     me.x = res.x; me.y = res.y; me.z = res.z; me.vy = 0;
     me.propYaw = res.yaw;
     state.me.prop = res.prop;
     state.me.switchesLeft = res.switchesLeft;
+    state.me.hideSwapsLeft = res.hideSwapsLeft;
     if (state.phase === 'hunt') morphReadyAt = Date.now() + RULES.morphCooldownMs;
     pickerOpen = false;
     banner(`You’re a ${PROP_BY_ID[res.prop].name.toLowerCase()} ${PROP_BY_ID[res.prop].emoji}`, 1000);
@@ -328,10 +330,10 @@ function updateButtons() {
   if (become) {
     const wait = Math.max(0, morphReadyAt - Date.now());
     const hunting = state.phase === 'hunt';
-    const left = state.me.switchesLeft ?? 0;
-    const count = hunting ? ` (${left})` : '';
-    become.disabled = !target || wait > 0 || (hunting && left <= 0);
-    become.textContent = hunting && left <= 0 ? '✨ No switches left'
+    const left = (hunting ? state.me.switchesLeft : state.me.hideSwapsLeft) ?? 0;
+    const count = ` (${left})`;
+    become.disabled = !target || wait > 0 || left <= 0;
+    become.textContent = left <= 0 ? (hunting ? '✨ No switches left' : '✨ No swaps left')
       : wait > 0 ? `✨ ${Math.ceil(wait / 1000)}s${count}` : target ? `✨ Become ${PROP_BY_ID[target.prop].emoji}${count}` : `✨ Become${count}`;
   }
   const lock = $('#ph-lock');
@@ -664,11 +666,11 @@ function hudStatus(s) {
 function picker(s) {
   return h('div', { class: 'ph-picker', id: 'ph-picker', hidden: !pickerOpen },
     h('div', { class: 'ph-picker-head' },
-      h('b', { text: 'Become a prop' }),
+      h('b', { id: 'ph-picker-title', text: `Become a prop · ${s.me.hideSwapsLeft ?? 0} swap${s.me.hideSwapsLeft === 1 ? '' : 's'} left` }),
       h('button', { class: 'ph-x', type: 'button', text: '✕', onclick: () => { pickerOpen = false; $('#ph-picker').hidden = true; } })),
     h('div', { class: 'ph-picker-grid' },
       PROPS.map((p) => h('button', {
-        type: 'button', class: `ph-pick${p.id === s.me.prop ? ' on' : ''}`,
+        type: 'button', class: `ph-pick${p.id === s.me.prop ? ' on' : ''}`, disabled: !(s.me.hideSwapsLeft > 0) && p.id !== s.me.prop,
         onclick: () => morph(p.id)
       },
         h('span', { class: 'ph-pick-emoji', text: p.emoji }),
@@ -701,7 +703,7 @@ function gameScreen(s) {
     h('h2', { text: hunter ? 'You’re a HUNTER' : 'You’re a PROP!' }),
     h('p', { text: hunter
       ? `You’ll be blindfolded for ${s.settings.hide}s while the props hide. Then find them! You have ${RULES.ammo} bullets, and shooting furniture wastes them. Blood means you hit a player.`
-      : `You have ${s.settings.hide}s to pick a disguise and hide before the hunters come in. Switch as often as you like while hiding; once the hunt starts you can switch ${RULES.switches} more times (aim at a prop and tap ✨ Become).` }),
+      : `You start as a ${prop.name.toLowerCase()} ${prop.emoji}. You have ${s.settings.hide}s to hide before the hunters come in, and can swap disguise ${RULES.hideSwaps} times while hiding (🎭 Pick, or aim at a prop and tap ✨ Become), then ${RULES.switches} more times once the hunt starts.` }),
     h('div', { class: 'tk-reveal-count', 'data-countdown': '' }));
   const blind = hunter && s.phase === 'hide' && h('div', { class: 'tk-reveal ph-blind' },
     h('div', { class: 'tk-reveal-emoji', text: '🙈' }),

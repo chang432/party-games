@@ -879,3 +879,4 @@ body.tk-playing #app.phone { max-width: none; padding: 0; min-height: 100dvh; }
 .ph-watch-row { display: flex; align-items: center; gap: 0.5rem; }
 .ph-watch-btn { padding: 0.5rem 1rem; min-width: 0; }
 .ph-watch-name { flex: 1; font-size: 1rem; }
+.ph-pick:disabled { opacity: 0.35; }

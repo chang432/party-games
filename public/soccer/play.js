@@ -29,6 +29,26 @@
     else if (!state) renderJoin();
   });
   socket.on('state', (s) => { state = s; render(); });
+  // Teammates' live aims arrive between full states.
+  socket.on('aims', ({ turn, moves }) => {
+    if (state?.phase !== 'planning' || state.turn !== turn) return;
+    state.teamMoves = moves;
+    drawPlanning();
+  });
+
+  // Stream my aim to teammates while dragging, at most ~12 times a second.
+  let aimSent = 0;
+  let aimTimer = 0;
+  function shareAim(now = false) {
+    clearTimeout(aimTimer);
+    const send = () => {
+      aimSent = Date.now();
+      socket.emit('player:aim', aim ? { angle: aim.angle, power: aim.power, boost: boostOn } : null);
+    };
+    const wait = 80 - (Date.now() - aimSent);
+    if (now || wait <= 0) send();
+    else aimTimer = setTimeout(send, wait);
+  }
 
   function join(code, name, token, silent) {
     joining = true;
@@ -121,6 +141,7 @@
         const dist = Math.hypot(dx, dy);
         aim = dist < state.field.puckR * 0.6 ? { angle: 0, power: 0 } : { angle: Math.atan2(dy, dx), power: Math.min(1, dist / state.field.maxTravel) };
         if (locked) { locked = false; socket.emit('player:unmove'); }
+        shareAim();
         drawPlanning();
         updateControls();
       };
@@ -132,7 +153,7 @@
         aimAt(e);
       });
       pitch.canvas.addEventListener('pointermove', (e) => { if (dragging) { e.preventDefault(); aimAt(e); } });
-      const stopDrag = () => { dragging = false; };
+      const stopDrag = () => { if (dragging) shareAim(true); dragging = false; };
       pitch.canvas.addEventListener('pointerup', stopDrag);
       pitch.canvas.addEventListener('pointercancel', stopDrag);
     }
@@ -146,7 +167,10 @@
     const team = s.teams[s.me.team];
     for (const m of s.teamMoves) {
       const p = pucks.find((q) => q.id === m.id);
-      if (p && m.power > 0) arrows.push({ x: p.x, y: p.y, angle: m.angle, power: m.power, boost: m.boost, color: team.color, dashed: true, ghost: true, alpha: 0.85 });
+      // Locked-in plans are solid; teammates still aiming show as a fainter dashed arrow.
+      if (p && m.power > 0) {
+        arrows.push({ x: p.x, y: p.y, angle: m.angle, power: m.power, boost: m.boost, color: team.color, dashed: !m.locked, ghost: true, alpha: m.locked ? 0.9 : 0.6 });
+      }
     }
     const me = pucks.find((p) => p.id === s.me.id);
     if (me) me.active = !locked;
@@ -175,13 +199,16 @@
     const others = s.players.filter((p) => p.connected && !p.ready && p.id !== s.me.id).length;
     $('#sc-wait').textContent = locked
       ? others ? `Waiting for ${others} more… (drag again to change)` : 'Here we go!'
-      : 'Dashed circle = where you’ll stop if nothing’s in the way.';
+      : s.players.some((p) => p.team === s.me.team && p.id !== s.me.id)
+        ? 'Teammates: solid arrow = locked in, dashed = still aiming.'
+        : 'Dashed circle = where you’ll stop if nothing’s in the way.';
   }
 
   function toggleBoost() {
     if (state?.me.boostIn > 0) return;
     boostOn = !boostOn;
     if (locked) { locked = false; socket.emit('player:unmove'); }
+    if (aim) shareAim(true);
     drawPlanning();
     updateControls();
   }

@@ -90,6 +90,32 @@ test('physics: a boosted move goes BOOST× as far', () => {
   assert.ok(Math.abs(d1 / d0 - BOOST) < 0.05, `ratio ${d1 / d0}`);
 });
 
+test('teammates see each other’s live aim before locking in; opponents never do', () => {
+  const sent = [];
+  const room = new Room('AIMS', (socketId, event, payload) => { if (event === 'aims') sent.push({ socketId, payload }); });
+  rooms.push(room);
+  const [a, b, c] = ['a', 'b', 'c'].map((n) => { const { player } = room.join(n); room.attach(player, `sock-${n}`); return player; });
+  // a, c are L; b is R
+  startPlanning(room);
+  assert.equal(room.setAim(a, { angle: 1, power: 0.4 }), true);
+  assert.deepEqual(sent.map((m) => m.socketId), ['sock-c'], 'only the teammate is told');
+  assert.deepEqual(sent[0].payload, { turn: room.turn, moves: [{ id: a.id, angle: 1, power: 0.4, boost: false, locked: false }] });
+  assert.deepEqual(room.playerView(c).teamMoves.map((m) => m.locked), [false]);
+  assert.equal(room.playerView(b).teamMoves.length, 0);
+  assert.ok(!('aims' in room.hostView()));
+  assert.equal(room.setAim(a, { angle: 0, power: 5 }), false);
+  // Locking in replaces the live aim with the real move.
+  room.setMove(a, { angle: 2, power: 0.5 });
+  assert.deepEqual(room.playerView(c).teamMoves, [{ id: a.id, angle: 2, power: 0.5, locked: true }]);
+  // Next turn starts clean.
+  room.setMove(b, { angle: 0, power: 0 });
+  room.setMove(c, { angle: 0, power: 0 });
+  room.clearTimer();
+  room.afterReplay();
+  assert.equal(room.playerView(c).teamMoves.length, 0);
+  room.destroy();
+});
+
 test('boost charges every few turns and can only be used when ready', () => {
   const { room, players } = setup(['a', 'b']);
   const [a, b] = players;

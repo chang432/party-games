@@ -49,6 +49,7 @@ class Room extends BaseRoom {
     this.pos = new Map();
     this.ball = { x: FIELD.w / 2, y: FIELD.h / 2 };
     this.moves = new Map();
+    this.aims = new Map(); // live, not-yet-locked aim per player (teammates see it as it moves)
     this.replay = null;
     this.lastGoal = null;
     this.goalReplay = null;
@@ -142,6 +143,7 @@ class Room extends BaseRoom {
   beginPlanning() {
     this.turn += 1;
     this.moves = new Map();
+    this.aims = new Map();
     this.replay = null;
     this.phase = 'planning';
     this.setTimer(dur(PLAN_MS), () => this.playTurn());
@@ -162,6 +164,40 @@ class Room extends BaseRoom {
     this.moves.set(player.id, move);
     if (!this.checkAllReady()) this.broadcast();
     return { ok: true };
+  }
+
+  /**
+   * Live aim while a player is still dragging. It's only sent to their teammates, as a small
+   * 'aims' event rather than a full state broadcast, since it fires many times a second.
+   */
+  setAim(player, payload) {
+    if (this.phase !== 'planning' || !this.pos.has(player.id)) return false;
+    if (payload == null) {
+      this.aims.delete(player.id);
+    } else {
+      const angle = Number(payload.angle);
+      const power = Number(payload.power);
+      if (!Number.isFinite(angle) || !Number.isFinite(power) || power < 0 || power > 1) return false;
+      this.aims.set(player.id, { angle, power: Math.round(power * 1000) / 1000, boost: Boolean(payload.boost) && power > 0 });
+    }
+    for (const q of this.list) {
+      if (q !== player && q.team === player.team && q.socketId) this.emit(q.socketId, 'aims', { turn: this.turn, moves: this.teamMovesFor(q) });
+    }
+    return true;
+  }
+
+  /** What `player` sees of their teammates' plans: locked moves, else their live aim. */
+  teamMovesFor(player) {
+    if (this.phase !== 'planning') return [];
+    const out = [];
+    for (const q of this.list) {
+      if (q === player || q.team !== player.team) continue;
+      const locked = this.moves.get(q.id);
+      const live = this.aims.get(q.id);
+      if (locked) out.push({ id: q.id, ...locked, locked: true });
+      else if (live) out.push({ id: q.id, ...live, locked: false });
+    }
+    return out;
   }
 
   unsetMove(player) {
@@ -288,6 +324,7 @@ class Room extends BaseRoom {
     switch (event) {
       case 'player:move': return this.setMove(player, payload);
       case 'player:unmove': return this.unsetMove(player);
+      case 'player:aim': return this.setAim(player, payload);
       case 'player:team': return this.setTeam(player, payload?.team);
       default: return false;
     }
@@ -367,10 +404,8 @@ class Room extends BaseRoom {
       stats: this.phase === 'end' ? this.statsView(p.id) : undefined
     };
     v.myMove = this.phase === 'planning' ? this.moves.get(p.id) || null : null;
-    // Teammates can see each other's planned moves (but not the other team's).
-    v.teamMoves = this.phase === 'planning'
-      ? this.list.filter((q) => q !== p && q.team === p.team && this.moves.has(q.id)).map((q) => ({ id: q.id, ...this.moves.get(q.id) }))
-      : [];
+    // Teammates can see each other's planned moves, live as they aim (but not the other team's).
+    v.teamMoves = this.teamMovesFor(p);
     return v;
   }
 }

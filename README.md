@@ -96,6 +96,36 @@ The throw physics is in `server/games/pong/physics.js`: gravity, wind strength, 
 
 The map and movement rules live in `public/turkey/world.js`, which both the phones and the server load. Phones move themselves smoothly, and the server checks every move against speed limits and walls and decides every shot, including whether a turkey was in the air. Speeds, reload time, jump timing, boosts and the turkeys' health are set in `RULES`. The map is the `MAP` grid, where `#` is a stone wall, `W` a barn, `S` a field stone, `H` a hay bale, `T` a tree and `.` open ground.
 
+## Prop Hunt
+
+A 3D hide-and-seek (Three.js, smooth lighting and shadows) on a suburban street. You can climb stairs, jump onto things and look up and down.
+
+- **House A:**
+  - Downstairs: a living room (couch facing the TV, coffee table, side table, lamp), a study (work desk, bookshelves, paintings), and a kitchen with a bathroom and a food pantry off it.
+  - Upstairs: a bedroom, a second study and a lounge.
+  - A brick workshop split into a garage, a storage room and a back workroom under a mezzanine.
+  - A driveway with a car.
+  - A back yard with a two-room garden shed full of tools and a big treehouse in an old oak.
+- **House B, next door:** a bungalow with a living room, a dining room and kitchen, two bedrooms, a bathroom, outdoor stairs up to a rooftop deck, and a hedge maze filling the back yard.
+- **Fixed furniture:** beds, desks, dressers, tables, posters, paintings, the car and the trees block movement and shots, but nobody can become them.
+- **Bunnies:** they hop around the back yards purely for decoration.
+
+- **Teams:** half the room hunts (rounded down), the rest are props. Sides swap each round.
+- **Hiding (20/30/45 s):** props pick a disguise from 41 objects, from a mug to a car (or a hopping bunny), and hide among about 300 identical decoys. Hunters are blindfolded.
+- **A new layout every round:** loose clutter moves around its room and is sometimes swapped for something that suits the spot. Big furniture like couches, TVs and cars stays put.
+- **Size matters:** small props are quick but take 2 hits, medium take 3, and large ones are slow but take 4.
+- **Prop powers:**
+  - ✨ **Become** turns you into whatever prop you're pointing at. While hiding you can switch as often as you like; once the hunt starts you get 2 switches, with a 5 s recharge.
+  - 🔓 **Lock** stops your prop turning as you move, and brings up a slider to rotate it by hand.
+  - 👥 **Decoy** drops a fake copy of yourself (2 per round).
+- **Hunting (2/3/4 min):** hunters have 100 bullets and get 10 back for each prop they find. A hit on a player sprays blood. A hit on furniture just splinters it and wastes the bullet.
+- **Winning:** hunters win by finding every prop. Props win if anyone is still hidden at the buzzer, or if the hunters run out of ammo.
+- **Views:** props play in third person so they can see how well they blend in; hunters play in first person.
+- **TV:** shows an orbiting overview of the map with hunters, shots and blood, but never props or furniture.
+- **Phones:** portrait only, with the same ⟲ Reset view button as Turkey Hunt.
+- **Explore mode (for testing):** the TV lobby's 🗺️ **Explore the map** button opens a solo page in a new tab. You can walk or fly around, try on any prop, open a showroom of every prop along the street (G), place props anywhere (N, with Z to undo and X to clear), show collision boxes (B), fire test shots (T) and shuffle the furniture like a new round does (L or the 🎲 New layout button). Add `?at=x,y,z,yaw,pitch` to the page address to start at a specific spot.
+- **Three.js:** a copy is kept in `public/vendor/three/` (MIT), so there is still no build step.
+
 ## All games
 
 Phones that drop connection (screen lock, wifi) rejoin automatically: each device keeps a token in `localStorage`. The host screen can also be refreshed safely.

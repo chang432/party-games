@@ -17,7 +17,8 @@ const GAMES = {
   soccer: require('./games/soccer/game').Room,
   golf: require('./games/golf/game').Room,
   pong: require('./games/pong/game').Room,
-  turkey: require('./games/turkey/game').Room
+  turkey: require('./games/turkey/game').Room,
+  prophunt: require('./games/prophunt/game').Room
 };
 const DEFAULT_GAME = 'zinger'; // older Zinger pages create rooms without naming a game
 

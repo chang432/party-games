@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1b0f3b">
+  <title>Prop Hunt — Explore the map</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body class="ex-body">
+  <canvas id="ex-view" class="ex-view"></canvas>
+  <div class="ex-hud">
+    <b class="ph-logo">Prop Hunt · Explore</b>
+    <span id="ex-mode"></span>
+    <span id="ex-pos" class="muted"></span>
+  </div>
+  <button id="ex-new" class="btn ex-new" type="button">🎲 New layout</button>
+  <div id="ex-toast" class="tk-banner ex-toast" hidden></div>
+  <div class="ex-help">
+    <b>Click</b> to look with the mouse (Esc to release) · <b>WASD</b> move · <b>Shift</b> run · <b>Space</b> jump<br>
+    <b>F</b> fly (Space/E up, Q/C down) · <b>P</b>/<b>O</b> try on the next/previous prop · <b>B</b> collision boxes · <b>T</b> test shot · <b>R</b> back to spawn<br>
+    <b>G</b> showroom of every prop · <b>L</b> or 🎲 new layout · <b>N</b> place the selected prop in front of you · <b>Z</b> undo · <b>X</b> clear placed props
+  </div>
+  <script src="/js/common.js"></script>
+  <script src="/prophunt/world.js"></script>
+  <script type="module" src="/prophunt/explore.js"></script>
+</body>
+</html>

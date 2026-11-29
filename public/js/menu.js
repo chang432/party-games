@@ -63,6 +63,15 @@
       length: '2–5 min',
       color: '#f08a24',
       emoji: '🦃'
+    },
+    {
+      slug: 'prophunt',
+      name: 'Prop Hunt',
+      tagline: '3D hide-and-seek. Props disguise themselves as furniture and turn into whatever they point at. Hunters get limited ammo, and only real players bleed.',
+      players: '2–12 players',
+      length: '3–6 min',
+      color: '#5dd6c0',
+      emoji: '🪑'
     }
   ];
 

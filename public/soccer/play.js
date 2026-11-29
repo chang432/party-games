@@ -5,6 +5,8 @@
   const STORE_KEY = 'soccer-player';
   const NAME_KEY = 'party-name';
   connectionBanner(socket);
+  // Edges flash in the last 5 s of aiming if I still haven't locked in.
+  Pitch.hurryFlash(() => state?.phase === 'planning' && !locked);
 
   const params = new URLSearchParams(location.search);
   const urlCode = (params.get('code') || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);

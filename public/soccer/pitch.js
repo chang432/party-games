@@ -424,5 +424,28 @@
     return out;
   }
 
-  window.Pitch = { createPitch, puckScene, awards, STATS, REVEAL_MS: 1200 };
+  /**
+   * Screen-edge warning in the last few seconds of the aiming countdown. `active()` says whether
+   * this screen should be warning right now (e.g. the phone hasn't locked in yet); the time left
+   * comes from the shared Timer.
+   */
+  const HURRY_MS = 5000;
+  function hurryFlash(active) {
+    const el = h('div', { class: 'sc-hurry', 'aria-hidden': 'true' });
+    document.body.append(el);
+    let on = false;
+    setInterval(() => {
+      const left = Timer.deadline == null ? null : Timer.deadline - Date.now();
+      const next = left != null && left > 0 && left <= HURRY_MS && Boolean(active());
+      if (next === on) return;
+      on = next;
+      if (on) {
+        // Line the pulses up with the countdown's whole seconds.
+        el.style.animationDelay = `${-(1000 - (left % 1000))}ms`;
+      }
+      el.classList.toggle('on', on);
+    }, 100);
+  }
+
+  window.Pitch = { createPitch, puckScene, awards, hurryFlash, STATS, REVEAL_MS: 1200 };
 })();

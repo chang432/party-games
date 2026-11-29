@@ -8,6 +8,9 @@
   let playingId = null;
   let qrImg = null;
   connectionBanner(socket);
+  let current = null;
+  // Edges flash in the last 5 s of aiming while anyone connected is still aiming.
+  Pitch.hurryFlash(() => current?.phase === 'planning' && current.players.some((p) => p.connected && !p.ready));
 
   const create = () =>
     socket.emit('host:create', { game: 'soccer' }, (res) => {
@@ -194,6 +197,7 @@
   const screens = { lobby, kickoff: stage, planning: stage, playing: stage, goal: stage, end };
 
   function render(s) {
+    current = s;
     if (!screens[s.phase] && reloadForUnknownPhase(s.phase)) return;
     for (const p of s.players) p.color = s.teams[p.team]?.color ?? p.color; // team colours, not personal ones
     if (!pitch) pitch = Pitch.createPitch({ field: s.field, teams: s.teams, names: true });

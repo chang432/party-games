@@ -106,7 +106,7 @@
         h('p', { class: 'subline', text: `First to ${s.settings.goals} goal${s.settings.goals === 1 ? '' : 's'} wins` }),
         h('p', { class: 'muted', text: 'Each turn, aim your puck on your phone. When everyone’s locked in, all moves play at once.' }),
         h('p', { class: 'muted', text: `⚡ Every ${s.boostEvery} turns your boost charges — one move that goes super far.` }),
-        h('p', { class: 'muted', text: '⚓ Or lock in place: you don’t move, but you’re much heavier that turn — great for defending.' }));
+        h('p', { class: 'muted', text: '⚓ Or anchor in: you don’t move, but you’re much heavier that turn — great for defending.' }));
       line = h('div', { class: 'sc-line', text: 'Get ready…' });
     } else if (s.phase === 'planning') {
       const on = s.players.filter((p) => p.connected);

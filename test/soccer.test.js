@@ -116,6 +116,30 @@ test('teammates see each other’s live aim before locking in; opponents never d
   room.destroy();
 });
 
+test('drawings: teammates see each other’s sketches in their own colour; clear wipes the team board', () => {
+  const sent = [];
+  const room = new Room('DRAW', (socketId, event, payload) => { if (event === 'drawing') sent.push({ socketId, payload }); });
+  rooms.push(room);
+  const [a, b, c] = ['a', 'b', 'c'].map((n) => { const { player } = room.join(n); room.attach(player, `sock-${n}`); return player; });
+  // a, c are L; b is R
+  assert.equal(room.addDrawing(a, { id: 's1', pts: [[1, 2]] }), false, 'not in the lobby');
+  startPlanning(room);
+  assert.notEqual(a.color, c.color);
+  assert.equal(room.addDrawing(a, { id: 's1', pts: [[100.4, 200.6], [110, 'x'], [5000, -500]] }), true);
+  assert.deepEqual(sent, [{ socketId: 'sock-c', payload: { op: 'add', id: `${a.id}:s1`, color: a.color, pts: [[100, 201], [1060, -30]] } }]);
+  room.addDrawing(a, { id: 's1', pts: [[120, 210]] });
+  assert.deepEqual(room.handleAction('player:drawings', c).strokes.map((st) => st.pts.length), [3], 'points append to the same stroke');
+  assert.deepEqual(room.handleAction('player:drawings', b).strokes, [], 'the other team’s board is separate');
+  assert.equal(room.addDrawing(a, { id: '', pts: [[1, 1]] }), false);
+  assert.ok(!('drawings' in room.hostView()));
+
+  sent.length = 0;
+  assert.equal(room.handleAction('player:drawclear', c), true);
+  assert.deepEqual(sent, [{ socketId: 'sock-a', payload: { op: 'clear', by: c.id } }]);
+  assert.deepEqual(room.handleAction('player:drawings', a).strokes, []);
+  room.destroy();
+});
+
 test('boost charges every few turns and can only be used when ready', () => {
   const { room, players } = setup(['a', 'b']);
   const [a, b] = players;
@@ -160,7 +184,7 @@ test('physics: an anchored puck is much harder to shove', () => {
   assert.equal(heavy.stats.a.hits, 1);
 });
 
-test('lock in place: anchors only when not moving, and shows in the replay', () => {
+test('anchor in: anchors only when not moving, and shows in the replay', () => {
   const { room, players } = setup(['a', 'b']);
   const [a, b] = players;
   startPlanning(room);
@@ -244,7 +268,7 @@ test('a turn plays out once everyone connected has locked in; a no-show stays pu
   assert.equal(room.phase, 'playing');
   const v = room.hostView();
   assert.equal(v.replay.ids.length, 4);
-  assert.equal(v.replay.moves.find((m) => m.id === d.id).anchor, true, 'a no-show is locked in place');
+  assert.equal(v.replay.moves.find((m) => m.id === d.id).anchor, true, 'a no-show is anchored in');
   assert.equal(v.replay.moves.find((m) => m.id === c.id).anchor, false, 'a plain power-0 move isn’t');
   assert.ok(v.replay.frames.length > 1);
   room.clearTimer();

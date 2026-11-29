@@ -26,6 +26,8 @@
   let boostOn = false; // ⚡ armed for this turn's move
   let lastAngle = null; // direction of my last real aim, kept when the power bar takes power to 0
   let watching = 0; // non-zero while replaying the last turn on this phone (a token, so stale callbacks are ignored)
+  let drawMode = false; // ✏️ on: dragging the pitch draws for teammates instead of aiming
+  let drawings = []; // my team's sketches: [{ id, color, pts: [[x, y], …] }] in field units
   let playingId = null;
 
   socket.on('connect', () => {
@@ -39,6 +41,72 @@
     state.teamMoves = moves;
     drawPlanning();
   });
+
+  // Teammates' sketches, a few points at a time.
+  socket.on('drawing', (msg) => {
+    if (msg.op === 'clear') drawings = [];
+    else if (msg.op === 'add') {
+      const stroke = drawings.find((d) => d.id === msg.id);
+      if (stroke) stroke.pts.push(...msg.pts);
+      else drawings.push({ id: msg.id, color: msg.color, pts: [...msg.pts] });
+    }
+    drawPlanning();
+  });
+  function fetchDrawings() {
+    socket.emit('player:drawings', null, (res) => {
+      if (!res?.ok) return;
+      drawings = res.strokes.map((d) => ({ ...d, pts: [...d.pts] }));
+      drawPlanning();
+    });
+  }
+
+  // ---------- drawing ----------
+  // My stroke is drawn locally right away and sent in small batches (~20 a second).
+  let strokeSeq = 0;
+  let stroke = null; // { key, local } while my finger is down
+  let unsent = [];
+  let drawTimer = 0;
+  function flushStroke() {
+    clearTimeout(drawTimer);
+    drawTimer = 0;
+    if (!stroke || !unsent.length) return;
+    socket.emit('player:draw', { id: stroke.key, pts: unsent });
+    unsent = [];
+  }
+  function drawPoint(x, y, first) {
+    const pts = stroke.local.pts;
+    const last = pts[pts.length - 1];
+    if (!first && last && Math.hypot(x - last[0], y - last[1]) < 5) return;
+    const p = [Math.round(x), Math.round(y)];
+    pts.push(p);
+    unsent.push(p);
+    if (!drawTimer) drawTimer = setTimeout(flushStroke, 50);
+    drawPlanning();
+  }
+  function startStroke(x, y) {
+    const key = `${Date.now().toString(36)}${(strokeSeq++).toString(36)}`;
+    stroke = { key, local: { id: `${state.me.id}:${key}`, color: state.me.color, pts: [] } };
+    drawings.push(stroke.local);
+    drawPoint(x, y, true);
+  }
+  function endStroke() {
+    flushStroke();
+    stroke = null;
+  }
+  function setDrawMode(on) {
+    if (on === drawMode) return;
+    if (watching) stopWatching();
+    endStroke();
+    drawMode = on;
+    drawPlanning();
+    updateControls();
+  }
+  function clearDrawings() {
+    endStroke();
+    drawings = [];
+    socket.emit('player:drawclear');
+    drawPlanning();
+  }
 
   // Stream my aim to teammates while dragging, at most ~12 times a second.
   let aimSent = 0;
@@ -65,6 +133,7 @@
         localStorage.setItem(NAME_KEY, res.name);
         joinError = '';
         if (urlCode !== res.code) history.replaceState(null, '', `/soccer/play?code=${res.code}`);
+        fetchDrawings();
         return;
       }
       if (silent) {
@@ -152,11 +221,20 @@
         e.preventDefault();
         if (watching) stopWatching(); // touching the pitch goes straight back to aiming
         pitch.canvas.setPointerCapture(e.pointerId);
-        dragging = true;
-        aimAt(e);
+        dragging = drawMode ? 'draw' : 'aim';
+        if (dragging === 'draw') startStroke(...pitch.toField(e.clientX, e.clientY));
+        else aimAt(e);
       });
-      pitch.canvas.addEventListener('pointermove', (e) => { if (dragging) { e.preventDefault(); aimAt(e); } });
-      const stopDrag = () => { if (dragging) shareAim(true); dragging = false; };
+      pitch.canvas.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        e.preventDefault();
+        if (dragging === 'draw') { if (stroke) drawPoint(...pitch.toField(e.clientX, e.clientY)); } else aimAt(e);
+      });
+      const stopDrag = () => {
+        if (dragging === 'draw') endStroke();
+        else if (dragging) shareAim(true);
+        dragging = false;
+      };
       pitch.canvas.addEventListener('pointerup', stopDrag);
       pitch.canvas.addEventListener('pointercancel', stopDrag);
     }
@@ -183,7 +261,7 @@
     if (me) me.active = !locked;
     if (me && locked && aim?.power === 0) me.anchor = true;
     if (me && aim && aim.power > 0) arrows.push({ x: me.x, y: me.y, angle: aim.angle, power: aim.power, boost: boostOn, color: '#fff8ec', mine: true, ghost: true });
-    return { pucks, ball: s.ball, arrows };
+    return { pucks, ball: s.ball, arrows, drawings };
   }
   function aimChanged(now = false) {
     if (locked) { locked = false; socket.emit('player:unmove'); }
@@ -200,6 +278,7 @@
   function setPower(pct, now = false) {
     if (state?.phase !== 'planning') return;
     if (watching) stopWatching();
+    if (drawMode) setDrawMode(false); // touching the power bar means you're aiming again
     const power = Math.max(0, Math.min(100, Math.round(pct))) / 100;
     if (aim?.power === power && !locked) return;
     const angle = aim && aim.power > 0 ? aim.angle : lastAngle ?? attackAngle();
@@ -283,14 +362,23 @@
     const s = state;
     const power = $('#sc-power');
     if (!power || !s) return;
-    power.textContent = watching ? `Replaying turn ${s.lastTurn}…`
+    power.textContent = drawMode ? '✏️ Drawing for your team'
+      : watching ? `Replaying turn ${s.lastTurn}…`
       : !aim ? 'Drag on the pitch to aim'
-        : aim.power === 0 ? (locked ? '⚓ Locked in place — heavier this turn' : 'Not moving')
+        : aim.power === 0 ? (locked ? '⚓ Anchored in — heavier this turn' : 'Not moving')
           : `Power ${Math.round(aim.power * 100)}%${boostOn ? ` ⚡×${s.field.boost}` : ''}`;
     updatePowerBar();
     const replay = $('#sc-replay');
-    replay.hidden = !s.lastTurn;
+    replay.hidden = !s.lastTurn || drawMode;
     replay.textContent = watching ? '✕ Stop' : '⏪ Last turn';
+    // The pencil turns into an exit button while drawing, with Clear beside it.
+    const pen = $('#sc-pen');
+    pen.textContent = drawMode ? '✕' : '✏️';
+    pen.title = drawMode ? 'Stop drawing' : 'Draw on the pitch for your team';
+    pen.setAttribute('aria-label', pen.title);
+    pen.setAttribute('aria-pressed', String(drawMode));
+    pen.classList.toggle('on', drawMode);
+    $('#sc-clear').hidden = !drawMode;
     const boost = $('#sc-boost');
     const wait = s.me.boostIn;
     boost.disabled = wait > 0;
@@ -303,7 +391,8 @@
     const stay = $('#sc-stay');
     stay.hidden = locked;
     const others = s.players.filter((p) => p.connected && !p.ready && p.id !== s.me.id).length;
-    $('#sc-wait').textContent = watching ? 'Arrows show where everyone aimed. Tap the pitch to go back to aiming.'
+    $('#sc-wait').textContent = drawMode ? 'Your teammates see your drawing in your colour. Tap ✕ to go back to aiming.'
+      : watching ? 'Arrows show where everyone aimed. Tap the pitch to go back to aiming.'
       : locked
       ? others ? `Waiting for ${others} more… (drag again to change)` : 'Here we go!'
       : s.players.some((p) => p.team === s.me.team && p.id !== s.me.id)
@@ -322,11 +411,12 @@
 
   function lockIn(move) {
     if (watching) stopWatching();
+    if (drawMode) setDrawMode(false);
     aim = move;
     locked = true;
     const boost = boostOn && move.power > 0;
     if (move.power === 0) boostOn = false; // staying put never spends the boost
-    // Not moving = locked in place: heavier this turn, so you're hard to knock off the ball.
+    // Not moving = anchored in: heavier this turn, so you're hard to knock off the ball.
     socket.emit('player:move', { angle: move.angle, power: move.power, boost, anchor: move.power === 0 }, (res) => {
       if (!res?.ok) { locked = false; updateControls(); }
     });
@@ -347,7 +437,6 @@
   }
 
   // The pitch fills whatever room is left between the header and the buttons, keeping its shape.
-  const PITCH_RATIO = 648 / 1100; // width / height of the portrait pitch
   const boxObserver = new ResizeObserver((entries) => {
     for (const { target } of entries) {
       if (!target.isConnected) { boxObserver.unobserve(target); continue; }
@@ -356,10 +445,11 @@
       // Leave room for the power bar beside the pitch while aiming.
       const bar = target.querySelector('.sc-power');
       const side = bar ? bar.offsetWidth + parseFloat(getComputedStyle(target).columnGap || 0) : 0;
-      const height = Math.floor(Math.min(target.clientHeight, (target.clientWidth - side) / PITCH_RATIO));
+      const ratio = pitch.aspect; // width / height of the portrait pitch
+      const height = Math.floor(Math.min(target.clientHeight, (target.clientWidth - side) / ratio));
       if (bar) bar.style.height = `${height}px`;
       canvas.style.height = `${height}px`;
-      canvas.style.width = `${Math.floor(height * PITCH_RATIO)}px`;
+      canvas.style.width = `${Math.floor(height * ratio)}px`;
     }
   });
   function pitchBox(extra) {
@@ -405,11 +495,13 @@
     return pitchScreen(
       h('div', { class: 'sc-phone-line sc-plan-line' },
         h('span', null, `Turn ${s.turn} · `, h('span', { id: 'sc-power' })),
-        h('button', { id: 'sc-replay', class: 'btn ghost sc-replay-btn', type: 'button', onclick: watchLastTurn })),
+        h('button', { id: 'sc-replay', class: 'btn ghost sc-replay-btn', type: 'button', onclick: watchLastTurn }),
+        h('button', { id: 'sc-clear', class: 'btn ghost sc-replay-btn sc-clear-btn', type: 'button', text: '🧽 Clear', hidden: true, onclick: clearDrawings }),
+        h('button', { id: 'sc-pen', class: 'btn ghost sc-replay-btn sc-pen-btn', type: 'button', style: { '--me': s.me.color }, onclick: () => setDrawMode(!drawMode) })),
       pitchBox(powerBar()),
       h('div', { class: 'sc-controls' },
         h('button', { id: 'sc-boost', class: 'btn ghost sc-boost', onclick: toggleBoost }),
-        h('button', { id: 'sc-stay', class: 'btn ghost', text: '⚓ Lock in place', onclick: () => lockIn({ angle: 0, power: 0 }) }),
+        h('button', { id: 'sc-stay', class: 'btn ghost', text: '⚓ Anchor in', onclick: () => lockIn({ angle: 0, power: 0 }) }),
         h('button', { id: 'sc-lock', class: 'btn', text: 'Lock in move', onclick: () => aim && lockIn(aim) })),
       h('p', { id: 'sc-wait', class: 'center muted' })
     );
@@ -523,6 +615,7 @@
       pitch.play(s.replay, { pucks: Pitch.puckScene(s, s.me.id), ball: s.ball }, Pitch.REVEAL_MS);
     }
     if (s.phase !== 'playing') playingId = null;
-    if (s.phase !== 'planning') watching = 0;
+    if (s.phase !== 'planning') { watching = 0; drawMode = false; stroke = null; }
+    if (s.phase === 'lobby') drawings = []; // a new game starts with a clean board
   }
 })();

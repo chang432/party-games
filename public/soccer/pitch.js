@@ -2,8 +2,11 @@
    Field units are 1000 × 600 (from the server). The TV draws it landscape; phones turn it
    so the player's team always attacks towards the top of the screen. */
 (() => {
-  const MX = 50; // margin left/right of the field (room for the goals)
-  const MY = 24;
+  // Margin around the field, in field units. MX is the room at the ends for the goals; MY is
+  // the strip along the sidelines, kept thin on phones so the pitch is as wide as possible.
+  const MX = 50;
+  const MY_LAND = 24;
+  const MY_PORTRAIT = 8;
 
   function createPitch({ field, teams, names = false }) {
     const W = field.w;
@@ -11,6 +14,7 @@
     const canvas = h('canvas', { class: 'sc-pitch' });
     const ctx = canvas.getContext('2d');
     let orient = 'land'; // 'land' | 'upL' (team L attacks up) | 'upR'
+    let MY = MY_LAND;
     let scene = null;
     let raf = 0;
 
@@ -158,7 +162,7 @@
         ctx.beginPath(); ctx.arc(p.x, p.y, field.puckR + 7, 0, Math.PI * 2); ctx.stroke();
       }
       if (p.anchor) {
-        // Locked in place: a heavy steel ring.
+        // Anchored in: a heavy steel ring.
         ctx.lineWidth = 7;
         ctx.strokeStyle = '#c9d3e0';
         ctx.beginPath(); ctx.arc(p.x, p.y, field.puckR + 4, 0, Math.PI * 2); ctx.stroke();
@@ -193,6 +197,27 @@
       ctx.stroke();
       ctx.fillStyle = '#1b0f3b';
       ctx.beginPath(); ctx.arc(b.x, b.y, field.ballR * 0.35, 0, Math.PI * 2); ctx.fill();
+    }
+
+    /** Team sketches: [{ color, pts: [[x, y], …] }] in field units, with a dark edge so every colour shows on grass. */
+    function drawSketches(strokes) {
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (const pass of ['edge', 'ink']) {
+        for (const s of strokes) {
+          if (!s.pts.length) continue;
+          ctx.strokeStyle = pass === 'edge' ? 'rgba(27,15,59,0.55)' : s.color;
+          ctx.lineWidth = pass === 'edge' ? 11 : 7;
+          ctx.beginPath();
+          ctx.moveTo(s.pts[0][0], s.pts[0][1]);
+          // A single tap still leaves a dot.
+          if (s.pts.length === 1) ctx.lineTo(s.pts[0][0] + 0.1, s.pts[0][1]);
+          for (let i = 1; i < s.pts.length; i++) ctx.lineTo(s.pts[i][0], s.pts[i][1]);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
     }
 
     // Labels are drawn upright whatever the orientation.
@@ -256,6 +281,7 @@
         ctx.globalAlpha = 1;
       }
       if (scene.ball) drawBall(scene.ball);
+      if (scene.drawings) drawSketches(scene.drawings);
       for (const a of scene.arrows || []) if (!a.under) drawArrow(a);
       drawLabels(scene.pucks, k);
       if (scene.flash > 0) {
@@ -348,10 +374,14 @@
       canvas,
       fit,
       get orient() { return orient; },
+      /** Width / height of the drawn pitch in the current orientation. */
+      get aspect() { return view().w / view().h; },
       setOrient(o) {
         if (o === orient) return;
         orient = o;
+        MY = o === 'land' ? MY_LAND : MY_PORTRAIT;
         canvas.classList.toggle('portrait', o !== 'land');
+        canvas.style.aspectRatio = `${view().w} / ${view().h}`;
         canvas.width = 0; // force a resize + redraw
         fit();
       },

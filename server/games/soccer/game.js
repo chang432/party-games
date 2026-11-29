@@ -25,6 +25,10 @@ const GOAL_AFTER_MS = 1200; // hold after the replay ends
 const REPLAY_SPEED = 0.35; // slow-mo playback rate…
 const REPLAY_MAX_MS = 16000; // …sped up just enough that a very long turn still fits in this
 const BOOST_EVERY = 5;
+// Team whiteboard limits (drawings are relayed point by point, so keep them bounded).
+const MAX_STROKES = 200;
+const MAX_STROKE_POINTS = 600;
+const MAX_POINTS_PER_MSG = 60;
 const REPLAY_PAD_MS = 900;
 const REVEAL_MS = 1200; // TV shows everyone's arrows before the pucks move (matches Pitch.REVEAL_MS)
 const TEAMS = {
@@ -56,6 +60,7 @@ class Room extends BaseRoom {
     this.goalReplay = null;
     this.winner = null;
     this.stats = new Map();
+    this.drawings = { L: [], R: [] }; // per-team sketches on the pitch: [{ id, by, color, pts: [[x, y], …] }]
     this.boostUsed = new Map(); // player id → turn they last boosted (0 = never)
   }
 
@@ -162,7 +167,7 @@ class Room extends BaseRoom {
     if (boost && this.boostIn(player) > 0) return { ok: false, error: 'Your boost isn’t charged yet.' };
     const move = { angle: Math.atan2(Math.sin(angle), Math.cos(angle)), power: Math.round(power * 1000) / 1000 };
     if (boost) move.boost = true;
-    // "Lock in place": don't move, but be much heavier this turn (defence).
+    // "Anchor in": don't move, but be much heavier this turn (defence).
     if (payload?.anchor && move.power === 0) { move.angle = 0; move.anchor = true; }
     this.moves.set(player.id, move);
     if (!this.checkAllReady()) this.broadcast();
@@ -203,6 +208,52 @@ class Room extends BaseRoom {
     return out;
   }
 
+  // ---------- team drawings ----------
+  // Players can sketch on the pitch for their teammates (never the other team or the TV).
+  // Points are in field units, so they line up on every phone whatever its size.
+
+  /** Send a drawing update to everyone else on `player`'s team. */
+  relayDrawing(player, msg) {
+    for (const q of this.list) {
+      if (q !== player && q.team === player.team && q.socketId) this.emit(q.socketId, 'drawing', msg);
+    }
+  }
+
+  addDrawing(player, payload) {
+    if (this.phase === 'lobby' || !TEAMS[player.team]) return false;
+    const key = String(payload?.id ?? '').slice(0, 24);
+    const raw = Array.isArray(payload?.pts) ? payload.pts.slice(0, MAX_POINTS_PER_MSG) : [];
+    const pts = [];
+    for (const p of raw) {
+      const x = Number(p?.[0]);
+      const y = Number(p?.[1]);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      pts.push([Math.round(Math.max(-60, Math.min(FIELD.w + 60, x))), Math.round(Math.max(-30, Math.min(FIELD.h + 30, y)))]);
+    }
+    if (!key || pts.length === 0) return false;
+    const id = `${player.id}:${key}`;
+    const team = this.drawings[player.team];
+    let stroke = team.find((s) => s.id === id);
+    if (!stroke) {
+      if (team.length >= MAX_STROKES) return { ok: false, error: 'The board is full — clear it first.' };
+      stroke = { id, by: player.id, color: player.color, pts: [] };
+      team.push(stroke);
+    }
+    const room = MAX_STROKE_POINTS - stroke.pts.length;
+    if (room <= 0) return false;
+    const added = pts.slice(0, room);
+    stroke.pts.push(...added);
+    this.relayDrawing(player, { op: 'add', id, color: stroke.color, pts: added });
+    return true;
+  }
+
+  clearDrawings(player) {
+    if (!TEAMS[player.team]) return false;
+    this.drawings[player.team] = [];
+    this.relayDrawing(player, { op: 'clear', by: player.id });
+    return true;
+  }
+
   unsetMove(player) {
     if (this.phase !== 'planning' || !this.moves.has(player.id)) return false;
     this.moves.delete(player.id);
@@ -238,7 +289,7 @@ class Room extends BaseRoom {
     if (this.connected.length === 0) return;
     const pucks = this.list.filter((p) => this.pos.has(p.id)).map((p) => {
       const at = this.pos.get(p.id);
-      // No move (timed out or disconnected) → locked in place: stays put and is heavy this turn.
+      // No move (timed out or disconnected) → anchored in: stays put and is heavy this turn.
       const move = this.moves.get(p.id) || { angle: 0, power: 0, anchor: true };
       return { id: p.id, team: p.team, x: at.x, y: at.y, ...move };
     });
@@ -331,6 +382,10 @@ class Room extends BaseRoom {
       case 'player:move': return this.setMove(player, payload);
       case 'player:unmove': return this.unsetMove(player);
       case 'player:aim': return this.setAim(player, payload);
+      case 'player:draw': return this.addDrawing(player, payload);
+      case 'player:drawclear': return this.clearDrawings(player);
+      // The full team board, fetched when a phone (re)joins; live changes come as 'drawing' events.
+      case 'player:drawings': return { ok: true, strokes: TEAMS[player.team] ? this.drawings[player.team] : [] };
       case 'player:lastturn':
         // Fetched on demand so the frames don't ride along on every state update.
         return this.lastTurn ? { ok: true, replay: this.lastTurn } : { ok: false, error: 'No turn to replay yet.' };

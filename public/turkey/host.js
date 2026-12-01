@@ -180,6 +180,164 @@
     requestAnimationFrame(loop);
   }
 
+  // ---------- explore mode: walk the farm in first person ----------
+  // Local to the host page only (nothing is sent to the server).
+  // Keyboard: WASD/arrows to move, Q/E to turn, Shift to run, Esc to leave.
+  // Mouse: drag or click-to-lock to look. Touch: left half is a move stick, right half drags to look.
+
+  let explore = null;
+
+  function openExplore() {
+    if (explore) return;
+    const touch = matchMedia('(any-pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+    const view = TurkeyRender.createView();
+    ensureMap();
+    const mini = h('canvas', { class: 'tk-minimap tk-explore-mini', width: baseMap.width, height: baseMap.height });
+    const close = h('button', { class: 'btn ghost tk-explore-close', type: 'button', text: 'Close ✕', onclick: () => closeExplore() });
+    const stickArea = h('div', { class: 'tk-explore-stick' }, h('div', { class: 'tk-ring' }), h('div', { class: 'tk-knob' }),
+      h('span', { class: 'tk-explore-tip', text: 'drag to move' }));
+    const lookArea = h('div', { class: 'tk-explore-look' }, touch && h('span', { class: 'tk-explore-tip', text: 'drag to look' }));
+    let running = false;
+    const runBtn = touch && h('button', { class: 'tk-fire tk-explore-run', type: 'button', text: '💨', 'aria-label': 'Run',
+      onpointerdown: (e) => { e.preventDefault(); e.stopPropagation(); running = !running; runBtn.classList.toggle('on', running); } });
+    const pad = h('div', { class: `tk-explore-pad${touch ? ' touch' : ''}` }, touch && stickArea, lookArea, runBtn);
+    const root = h('div', { class: 'tk-explore' }, view.canvas, pad, mini,
+      !touch && h('div', { class: 'tk-explore-hint', text: 'WASD / arrows to move · drag or click to look · Shift to run · Esc to exit' }),
+      close);
+    const [sx, sy] = TurkeyWorld.PILGRIM_SPAWNS[0];
+    const cam = { x: sx, y: sy, a: -Math.PI / 4 };
+    const keys = new Set();
+    const stick = { fx: 0, fy: 0 }; // touch stick: strafe / forward, −1…1
+    // A few props so the farm doesn't feel empty: turkeys at their spawns
+    const props = TurkeyWorld.TURKEY_SPAWNS.map(([x, y]) => ({ x, y, kind: 'turkey' }));
+
+    const onKey = (e) => {
+      if (e.key === 'Escape') { closeExplore(); return; }
+      const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (e.type === 'keydown') keys.add(k); else keys.delete(k);
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault();
+    };
+    const onLockedMove = (e) => { if (document.pointerLockElement === lookArea) cam.a += e.movementX * 0.004; };
+    const onBlur = () => { keys.clear(); stick.fx = stick.fy = 0; };
+
+    // Look: any pointer dragging on the look area. A mouse click also grabs pointer lock.
+    let lookId = null;
+    let lastX = 0;
+    lookArea.addEventListener('pointerdown', (e) => {
+      if (lookId != null) return;
+      e.preventDefault();
+      if (e.pointerType === 'mouse' && !touch) { lookArea.requestPointerLock?.(); }
+      lookId = e.pointerId;
+      lastX = e.clientX;
+      try { lookArea.setPointerCapture(e.pointerId); } catch {}
+    });
+    lookArea.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== lookId || document.pointerLockElement === lookArea) return;
+      e.preventDefault();
+      cam.a += (e.clientX - lastX) * (e.pointerType === 'mouse' ? 0.006 : 0.008);
+      lastX = e.clientX;
+    });
+    const endLook = (e) => { if (e.pointerId === lookId) lookId = null; };
+    lookArea.addEventListener('pointerup', endLook);
+    lookArea.addEventListener('pointercancel', endLook);
+
+    // Move: a floating stick wherever the left thumb lands
+    if (touch) {
+      const ring = stickArea.querySelector('.tk-ring');
+      const knob = stickArea.querySelector('.tk-knob');
+      const R = 48;
+      let stickId = null;
+      let origin = null;
+      const place = (el, x, y) => { const r = stickArea.getBoundingClientRect(); Object.assign(el.style, { display: 'block', left: `${x - r.left}px`, top: `${y - r.top}px` }); };
+      stickArea.addEventListener('pointerdown', (e) => {
+        if (stickId != null) return;
+        e.preventDefault();
+        stickId = e.pointerId;
+        origin = { x: e.clientX, y: e.clientY };
+        try { stickArea.setPointerCapture(e.pointerId); } catch {}
+        place(ring, e.clientX, e.clientY);
+        place(knob, e.clientX, e.clientY);
+      });
+      stickArea.addEventListener('pointermove', (e) => {
+        if (e.pointerId !== stickId) return;
+        e.preventDefault();
+        let dx = e.clientX - origin.x;
+        let dy = e.clientY - origin.y;
+        const d = Math.hypot(dx, dy);
+        if (d > R) { dx *= R / d; dy *= R / d; }
+        stick.fx = dx / R;
+        stick.fy = -dy / R;
+        place(knob, origin.x + dx, origin.y + dy);
+      });
+      const endStick = (e) => {
+        if (e.pointerId !== stickId) return;
+        stickId = null;
+        stick.fx = stick.fy = 0;
+        ring.style.display = knob.style.display = 'none';
+      };
+      stickArea.addEventListener('pointerup', endStick);
+      stickArea.addEventListener('pointercancel', endStick);
+    }
+
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('keyup', onKey);
+    window.addEventListener('mousemove', onLockedMove);
+    window.addEventListener('blur', onBlur);
+    document.body.classList.add('tk-exploring');
+    document.body.append(root);
+
+    let last = performance.now();
+    let raf = 0;
+    const step = () => {
+      const now = performance.now();
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      const has = (...ks) => ks.some((k) => keys.has(k));
+      if (has('ArrowLeft', 'q')) cam.a -= 2.4 * dt;
+      if (has('ArrowRight', 'e')) cam.a += 2.4 * dt;
+      let fwd = (has('w', 'ArrowUp') ? 1 : 0) - (has('s', 'ArrowDown') ? 1 : 0) + stick.fy;
+      let side = (has('d') ? 1 : 0) - (has('a') ? 1 : 0) + stick.fx;
+      const mag = Math.hypot(fwd, side);
+      if (mag > 1) { fwd /= mag; side /= mag; } // the stick is analog; keys are full speed
+      if (mag > 0.05) {
+        const speed = (keys.has('Shift') || running ? TurkeyWorld.RULES.turkeySpeed : TurkeyWorld.RULES.pilgrimSpeed) * dt;
+        const c = Math.cos(cam.a), s = Math.sin(cam.a);
+        [cam.x, cam.y] = TurkeyWorld.move(cam.x, cam.y, (c * fwd - s * side) * speed, (s * fwd + c * side) * speed);
+      }
+      view.render({ ...cam, role: 'explore' }, props);
+      // Minimap with a "you are here" marker
+      const g = mini.getContext('2d');
+      g.imageSmoothingEnabled = false;
+      g.drawImage(baseMap, 0, 0);
+      g.strokeStyle = '#fff'; g.lineWidth = 4;
+      g.beginPath(); g.moveTo(cam.x * TILE, cam.y * TILE);
+      g.lineTo((cam.x + Math.cos(cam.a) * 1.4) * TILE, (cam.y + Math.sin(cam.a) * 1.4) * TILE); g.stroke();
+      g.fillStyle = '#f2c14e';
+      g.beginPath(); g.arc(cam.x * TILE, cam.y * TILE, TILE * 0.4, 0, Math.PI * 2); g.fill();
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+
+    explore = () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKey);
+      window.removeEventListener('mousemove', onLockedMove);
+      window.removeEventListener('blur', onBlur);
+      if (document.pointerLockElement) document.exitPointerLock();
+      document.body.classList.remove('tk-exploring');
+      root.remove();
+    };
+  }
+
+  function closeExplore() {
+    if (!explore) return;
+    explore();
+    explore = null;
+  }
+
+  const exploreBtn = () => h('button', { class: 'btn ghost', text: '🗺️ Explore the map', onclick: openExplore });
+
   // ---------- screens ----------
 
   function top(s) {
@@ -219,6 +377,7 @@
               class: `btn ${n === s.settings.duration ? '' : 'ghost'} sk-round-btn`, text: `${n}s`,
               onclick: () => socket.emit('game:settings', { duration: n })
             }))),
+          exploreBtn(),
           h('button', { class: 'btn', disabled: count < s.minPlayers, onclick: () => socket.emit('game:start'), text: count < s.minPlayers ? `Need ${s.minPlayers - count} more player${s.minPlayers - count === 1 ? '' : 's'}` : 'Start the hunt!' }),
           h('div', { class: 'muted', text: `${count >= 4 ? 'Two players become' : 'One player becomes'} very fast turkeys that can jump and boost. Pilgrims need ${s.rules.turkeyHp} hits on each.` })
         )
@@ -276,6 +435,7 @@
         })),
       h('div', { class: 'end-actions' },
         h('button', { class: 'btn', text: 'Play again (new turkeys)', onclick: () => socket.emit('game:again') }),
+        exploreBtn(),
         h('button', { class: 'btn ghost', text: 'New room', onclick: () => { sessionStorage.removeItem(SESSION_KEY); location.reload(); } }),
         h('a', { class: 'btn ghost', href: '/', text: 'All games' }))
     );
@@ -290,6 +450,7 @@
 
   function render(s) {
     if (!screens[s.phase] && reloadForUnknownPhase(s.phase)) return;
+    if (s.phase === 'countdown' || s.phase === 'playing') closeExplore(); // the hunt needs the TV
     const isStage = screens[s.phase] === stage;
     const key = `${s.code}:${isStage ? 'map' : s.phase}`;
     if (key !== lastKey && s.phase === 'countdown') { shown.clear(); flashes.length = 0; feed.length = 0; gobble = null; }

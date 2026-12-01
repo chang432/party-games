@@ -880,3 +880,23 @@ body.tk-playing #app.phone { max-width: none; padding: 0; min-height: 100dvh; }
 .ph-watch-btn { padding: 0.5rem 1rem; min-width: 0; }
 .ph-watch-name { flex: 1; font-size: 1rem; }
 .ph-pick:disabled { opacity: 0.35; }
+
+/* Host: explore the farm in first person (mouse, keyboard or touch) */
+body.tk-exploring { overflow: hidden; overscroll-behavior: none; }
+.tk-explore { position: fixed; inset: 0; z-index: 50; background: #000; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; }
+.tk-explore .tk-view { height: 100%; }
+.tk-explore-pad { position: absolute; inset: 0; display: grid; grid-template-columns: 1fr; }
+.tk-explore-pad.touch { grid-template-columns: 1fr 1fr; }
+.tk-explore-stick, .tk-explore-look { position: relative; touch-action: none; }
+.tk-explore-look { cursor: grab; }
+.tk-explore-look:active { cursor: grabbing; }
+.tk-explore-tip { position: absolute; bottom: max(1rem, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); white-space: nowrap; color: rgba(255,255,255,0.6); font-weight: 800; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.1em; pointer-events: none; text-shadow: 0 1px 2px #000; }
+.tk-explore .tk-explore-mini { top: max(1rem, env(safe-area-inset-top)); bottom: auto; right: max(1rem, env(safe-area-inset-right)); width: min(26vw, 320px); }
+.tk-explore-hint { position: absolute; bottom: 1rem; left: 50%; transform: translateX(-50%); white-space: nowrap; color: rgba(255,255,255,0.75); font-weight: 800; background: rgba(0,0,0,0.45); padding: 0.35em 1em; border-radius: 999px; pointer-events: none; }
+.tk-explore-close { position: absolute; top: max(1rem, env(safe-area-inset-top)); left: max(1rem, env(safe-area-inset-left)); z-index: 1; }
+.tk-explore-run { bottom: max(3rem, calc(env(safe-area-inset-bottom) + 2.4rem)); width: 68px; height: 68px; font-size: 1.8rem; background: rgba(0,0,0,0.4); }
+.tk-explore-run.on { background: #f08a24; }
+@media (max-width: 700px) {
+  .tk-explore .tk-explore-mini { width: 34vw; }
+  .tk-explore-close { font-size: 0.85rem; padding: 0.4em 0.9em; }
+}

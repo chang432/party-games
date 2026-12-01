@@ -236,7 +236,7 @@
         ctx.fillRect(cx - 4, cy, 3, 1); ctx.fillRect(cx + 2, cy, 3, 1);
         ctx.fillRect(cx, cy - 4, 1, 3); ctx.fillRect(cx, cy + 2, 1, 3);
         drawGun(fx.kick || 0, fx.flash);
-      } else {
+      } else if (cam.role === 'turkey') {
         drawBeak();
       }
       if (fx.boost) {

@@ -151,6 +151,7 @@ class Room extends BaseRoom {
     this.moves = new Map();
     this.aims = new Map();
     this.replay = null;
+    this.drawings = { L: [], R: [] }; // every turn starts with a clean whiteboard
     this.phase = 'planning';
     this.setTimer(dur(PLAN_MS), () => this.playTurn());
     this.broadcast();

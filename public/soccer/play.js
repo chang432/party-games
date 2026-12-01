@@ -575,7 +575,7 @@
         build = () => kickoffScreen(s);
         break;
       case 'planning':
-        if (aimTurn !== s.turn) { aimTurn = s.turn; watching = 0; lastAngle = s.myMove?.power > 0 ? s.myMove.angle : null; aim = s.myMove; locked = Boolean(s.myMove); boostOn = Boolean(s.myMove?.boost); }
+        if (aimTurn !== s.turn) { aimTurn = s.turn; watching = 0; drawings = []; stroke = null; unsent = []; lastAngle = s.myMove?.power > 0 ? s.myMove.angle : null; aim = s.myMove; locked = Boolean(s.myMove); boostOn = Boolean(s.myMove?.boost); }
         if (s.myMove && !locked) { locked = true; aim = s.myMove; boostOn = Boolean(s.myMove.boost); }
         if (s.me.boostIn > 0) boostOn = false;
         key = `plan:${s.turn}`;

@@ -12,13 +12,18 @@
 //
 // Uneven teams: the smaller side gets one extra puck, steered by one of its players (who then
 // aims two pucks a turn). In the lobby the smaller team's captain (its top player) picks who on
-// their phone, or the TV taps a name; otherwise someone is drawn at kickoff. The extra puck's stats and goals count for its driver.
+// their phone, or the TV taps a name; otherwise someone is drawn at kickoff. The extra puck's
+// stats and goals count for its driver.
+//
+// Maps (maps.js): the TV picks the pitch in the lobby. Some have bumpers or walls, some have
+// obstacles that move while a turn plays out, and the two Mega maps take up to 12 v 12.
 
 const { BaseRoom, shuffle, uid, dur } = require('../../room');
-const { FIELD, PUCK_R, BALL_R, MAX_TRAVEL, BOOST, simulate, formation } = require('./physics');
+const { PUCK_R, BALL_R, MAX_TRAVEL, BOOST, simulate, formation } = require('./physics');
+const { MAP_BY_ID, DEFAULT_MAP, MAX_MAP_PLAYERS, moverPositions, mapView, mapList } = require('./maps');
 
 const MIN_PLAYERS = 2;
-const MAX_PLAYERS = 12;
+const MAX_PLAYERS = MAX_MAP_PLAYERS; // the biggest map's limit; each map has its own (see maxPlayers)
 const GOAL_OPTIONS = [1, 3, 5];
 const DEFAULT_GOALS = 3;
 const KICKOFF_MS = 5000;
@@ -47,7 +52,7 @@ class Room extends BaseRoom {
 
   constructor(code, emit) {
     super(code, emit);
-    this.settings = { goals: DEFAULT_GOALS, extra: true };
+    this.settings = { goals: DEFAULT_GOALS, extra: true, map: DEFAULT_MAP };
     this.extraBy = null; // lobby pick: id of the player who'll drive the extra puck
     this.resetGame();
   }
@@ -56,7 +61,8 @@ class Room extends BaseRoom {
     this.score = { L: 0, R: 0 };
     this.turn = 0;
     this.pos = new Map();
-    this.ball = { x: FIELD.w / 2, y: FIELD.h / 2 };
+    this.ball = this.centreSpot;
+    this.clock = 0; // seconds of play so far: where the moving obstacles are
     this.moves = new Map();
     this.aims = new Map(); // live, not-yet-locked aim per player (teammates see it as it moves)
     this.replay = null;
@@ -69,6 +75,13 @@ class Room extends BaseRoom {
     this.boostUsed = new Map(); // puck id → turn it last boosted (0 = never)
     this.extra = null; // { id, team, owner } while the smaller team has an extra puck
   }
+
+  // ---------- map ----------
+
+  get map() { return MAP_BY_ID[this.settings?.map] || MAP_BY_ID[DEFAULT_MAP]; }
+  /** This room's player limit is the chosen map's. */
+  get maxPlayers() { return this.map.maxPlayers; }
+  get centreSpot() { return { x: this.map.w / 2, y: this.map.h / 2 }; }
 
   // ---------- pucks ----------
   // A puck's id is its player's id, except the extra puck, whose id is `<owner id>+`.
@@ -172,6 +185,15 @@ class Room extends BaseRoom {
       this.broadcast();
       return true;
     }
+    if (settings && 'map' in settings) {
+      const map = MAP_BY_ID[settings.map];
+      // Can't pick a map that's too small for everyone already here.
+      if (!map || this.players.size > map.maxPlayers) return false;
+      this.settings.map = map.id;
+      this.ball = this.centreSpot;
+      this.broadcast();
+      return true;
+    }
     if (settings && 'extra' in settings) {
       this.settings.extra = Boolean(settings.extra);
       this.broadcast();
@@ -226,11 +248,11 @@ class Room extends BaseRoom {
   }
 
   placeForKickoff() {
-    this.ball = { x: FIELD.w / 2, y: FIELD.h / 2 };
+    this.ball = this.centreSpot;
     for (const team of ['L', 'R']) {
       const ids = this.list.filter((p) => p.team === team).map((p) => p.id);
       if (this.extra?.team === team) ids.push(this.extra.id);
-      const spots = formation(ids.length, team);
+      const spots = formation(ids.length, team, this.map, this.clock);
       ids.forEach((id, i) => this.pos.set(id, { ...spots[i] }));
     }
   }
@@ -334,7 +356,7 @@ class Room extends BaseRoom {
       const x = Number(p?.[0]);
       const y = Number(p?.[1]);
       if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-      pts.push([Math.round(Math.max(-60, Math.min(FIELD.w + 60, x))), Math.round(Math.max(-30, Math.min(FIELD.h + 30, y)))]);
+      pts.push([Math.round(Math.max(-60, Math.min(this.map.w + 60, x))), Math.round(Math.max(-30, Math.min(this.map.h + 30, y)))]);
     }
     if (!key || pts.length === 0) return false;
     const id = `${player.id}:${key}`;
@@ -400,7 +422,8 @@ class Room extends BaseRoom {
       const move = this.moves.get(id) || { angle: 0, power: 0, anchor: true };
       return { id, team: this.teamOf(id), x: at.x, y: at.y, ...move };
     });
-    const result = simulate(pucks, this.ball);
+    const result = simulate(pucks, this.ball, { map: this.map, t0: this.clock });
+    this.clock = result.t;
     for (const p of pucks) {
       // The extra puck's numbers go to whoever's driving it.
       const st = this.statsFor(this.ownerOf(p.id)?.id ?? p.id);
@@ -530,7 +553,9 @@ class Room extends BaseRoom {
       extraBy: this.phase === 'lobby' ? this.extraDriver?.id ?? null : this.extra?.owner ?? null,
       extraCaptain: this.phase === 'lobby' ? this.extraCaptain?.id ?? null : null,
       teams: TEAMS,
-      field: { ...FIELD, puckR: PUCK_R, ballR: BALL_R, maxTravel: MAX_TRAVEL, boost: BOOST },
+      field: { ...mapView(this.map), puckR: PUCK_R, ballR: BALL_R, maxTravel: MAX_TRAVEL, boost: BOOST },
+      maps: this.phase === 'lobby' ? mapList() : undefined,
+      movers: moverPositions(this.map, this.clock),
       boostEvery: BOOST_EVERY,
       score: this.score,
       turn: this.turn,

@@ -4,6 +4,7 @@
   const app = $('#app');
   const SESSION_KEY = 'soccer-host';
   let pitch = null; // created on the first state (needs the field size), kept across re-renders
+  let preview = null; // small pitch in the lobby showing the chosen map
   let lastKey = null;
   let playingId = null;
   let qrImg = null;
@@ -92,6 +93,7 @@
       ),
       h('div', null,
         h('div', { class: 'sc-teams' }, col('L'), col('R')),
+        mapPicker(s),
         h('div', { class: 'lobby-actions' },
           h('div', { class: 'sk-rounds' },
             h('span', { class: 'muted', text: 'First to:' }),
@@ -113,6 +115,25 @@
         )
       )
     );
+  }
+
+  // Map choice: a button per map (too-small maps are greyed out) and a preview of the chosen one.
+  function mapPicker(s) {
+    const here = s.players.length;
+    const chosen = s.maps.find((m) => m.id === s.settings.map);
+    if (!preview) preview = Pitch.createPitch({ field: s.field, teams: s.teams });
+    preview.setMap(s);
+    preview.show({ pucks: [], ball: s.ball, arrows: [] });
+    return h('div', { class: 'sc-maps' },
+      h('div', { class: 'sc-map-btns' }, s.maps.map((m) => h('button', {
+        class: `btn ${m.id === s.settings.map ? '' : 'ghost'} sc-map-btn`,
+        disabled: here > m.maxPlayers,
+        title: here > m.maxPlayers ? `Up to ${m.maxPlayers} players` : m.desc,
+        onclick: () => socket.emit('game:settings', { map: m.id })
+      }, h('span', { class: 'sc-map-icon', text: m.icon }), h('span', { text: m.name }), h('small', { text: `up to ${m.maxPlayers / 2} v ${m.maxPlayers / 2}` })))),
+      h('div', { class: 'sc-map-preview' },
+        h('div', { class: 'sc-map-canvas' }, preview.canvas),
+        h('div', { class: 'muted', text: chosen ? `${chosen.icon} ${chosen.name}: ${chosen.desc}` : '' })));
   }
 
   function stage(s) {
@@ -219,6 +240,7 @@
     if (!screens[s.phase] && reloadForUnknownPhase(s.phase)) return;
     for (const p of s.players) p.color = s.teams[p.team]?.color ?? p.color; // team colours, not personal ones
     if (!pitch) pitch = Pitch.createPitch({ field: s.field, teams: s.teams, names: true });
+    pitch.setMap(s);
     const isStage = screens[s.phase] === stage;
     // The pitch stays put between turns; only animate in when switching lobby / pitch / results.
     const key = `${s.code}:${isStage ? 'pitch' : s.phase}`;
@@ -227,6 +249,7 @@
     lastKey = key;
     app.replaceChildren(top(s), wrap);
     pitch.fit();
+    preview?.fit();
     Timer.set(s.phase === 'playing' ? null : s.remaining); // the replay timer isn't a countdown anyone needs
 
     if (!isStage) { pitch.stop(); playingId = null; return; }

@@ -1,22 +1,29 @@
 /* Turn-Based Soccer pitch renderer, shared by the TV and phones.
-   Field units are 1000 × 600 (from the server). The TV draws it landscape; phones turn it
+   Field units come from the server's map (1000 × 600 for most, bigger for the Mega Stadium;
+   always 5:3). Maps can have fixed obstacles (bumpers, wall blocks) and movers, which slide
+   along a path while a turn plays and are recorded in the replay frames after the pucks. The TV draws it landscape; phones turn it
    so the player's team always attacks towards the top of the screen. */
 (() => {
-  // Margin around the field, in field units. MX is the room at the ends for the goals; MY is
+  // Margin around the field, in field units of a 1000-wide pitch (scaled up with bigger maps so
+  // every map has the same shape on screen). MX is the room at the ends for the goals; MY is
   // the strip along the sidelines, kept thin on phones so the pitch is as wide as possible.
-  const MX = 50;
+  const MX0 = 50;
   const MY_LAND = 24;
   const MY_PORTRAIT = 8;
 
-  function createPitch({ field, teams, names = false }) {
-    const W = field.w;
-    const H = field.h;
+  function createPitch({ field: initial, teams, names = false }) {
+    let field = initial;
+    let W = field.w;
+    let H = field.h;
+    let S = W / 1000; // map scale: line widths and markings grow with the pitch
+    let MX = MX0 * S;
     const canvas = h('canvas', { class: 'sc-pitch' });
     const ctx = canvas.getContext('2d');
     let orient = 'land'; // 'land' | 'upL' (team L attacks up) | 'upR'
-    let MY = MY_LAND;
+    let MY = MY_LAND * S;
     let scene = null;
     let raf = 0;
+    let movers = []; // where the moving obstacles are between turns: [[x, y], …]
 
     const view = () => (orient === 'land' ? { w: W + 2 * MX, h: H + 2 * MY } : { w: H + 2 * MY, h: W + 2 * MX });
 
@@ -81,9 +88,9 @@
       ctx.lineWidth = 4;
       ctx.strokeRect(0, 0, W, H);
       ctx.beginPath(); ctx.moveTo(W / 2, 0); ctx.lineTo(W / 2, H); ctx.stroke();
-      ctx.beginPath(); ctx.arc(W / 2, H / 2, 80, 0, Math.PI * 2); ctx.stroke();
-      const boxH = 300;
-      const boxW = 130;
+      ctx.beginPath(); ctx.arc(W / 2, H / 2, 80 * S, 0, Math.PI * 2); ctx.stroke();
+      const boxH = 300 * S;
+      const boxW = 130 * S;
       ctx.strokeRect(0, (H - boxH) / 2, boxW, boxH);
       ctx.strokeRect(W - boxW, (H - boxH) / 2, boxW, boxH);
       ctx.fillStyle = 'rgba(255,255,255,0.85)';
@@ -93,6 +100,69 @@
       for (const [x, y] of [[0, field.goalTop], [0, field.goalBottom], [W, field.goalTop], [W, field.goalBottom]]) {
         ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2); ctx.fill();
       }
+      drawObstacles();
+    }
+
+    // Fixed obstacles: springy bumpers (bounce > 1) are bright rings, plain posts are grey, and
+    // wall blocks are brick.
+    function drawObstacles() {
+      for (const o of field.obstacles || []) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(0,0,0,0.25)';
+        if (o.kind === 'box') {
+          ctx.fillRect(o.x + 4, o.y + 6, o.w, o.h);
+          ctx.fillStyle = '#b5523b';
+          ctx.fillRect(o.x, o.y, o.w, o.h);
+          // brick courses
+          ctx.strokeStyle = 'rgba(27,15,59,0.35)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          for (let y = o.y + 15; y < o.y + o.h; y += 15) { ctx.moveTo(o.x, y); ctx.lineTo(o.x + o.w, y); }
+          ctx.stroke();
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = '#1b0f3b';
+          ctx.strokeRect(o.x, o.y, o.w, o.h);
+        } else {
+          const bumper = (o.bounce ?? 0) > 1;
+          ctx.beginPath(); ctx.arc(o.x + 3, o.y + 5, o.r, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = bumper ? '#ff8fd8' : '#9aa5b8';
+          ctx.beginPath(); ctx.arc(o.x, o.y, o.r, 0, Math.PI * 2); ctx.fill();
+          ctx.lineWidth = 5;
+          ctx.strokeStyle = '#1b0f3b';
+          ctx.stroke();
+          if (bumper) {
+            ctx.fillStyle = '#fff8ec';
+            ctx.beginPath(); ctx.arc(o.x, o.y, o.r * 0.45, 0, Math.PI * 2); ctx.fill();
+            ctx.lineWidth = 3;
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+    }
+
+    // Movers: hazard-striped discs, so they read as "this one moves".
+    function drawMovers(at) {
+      (field.movers || []).forEach((m, i) => {
+        const p = at?.[i];
+        if (!p) return;
+        const [x, y] = p;
+        ctx.save();
+        ctx.fillStyle = 'rgba(0,0,0,0.3)';
+        ctx.beginPath(); ctx.arc(x + 4, y + 6, m.r, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(x, y, m.r, 0, Math.PI * 2); ctx.clip();
+        ctx.fillStyle = '#ffd23f';
+        ctx.fillRect(x - m.r, y - m.r, m.r * 2, m.r * 2);
+        ctx.strokeStyle = '#1b0f3b';
+        ctx.lineWidth = m.r * 0.28;
+        ctx.beginPath();
+        for (let d = -m.r * 2; d < m.r * 2; d += m.r * 0.6) { ctx.moveTo(x + d, y - m.r); ctx.lineTo(x + d + m.r * 2, y + m.r); }
+        ctx.stroke();
+        ctx.restore();
+        ctx.lineWidth = 5;
+        ctx.strokeStyle = '#1b0f3b';
+        ctx.beginPath(); ctx.arc(x, y, m.r, 0, Math.PI * 2); ctx.stroke();
+      });
     }
 
     function drawArrow(a) {
@@ -271,6 +341,7 @@
       drawField();
       if (!scene) return;
       for (const a of scene.arrows || []) if (a.under) drawArrow(a);
+      drawMovers(scene.movers || movers);
       for (const p of scene.pucks) drawPuck(p, k);
       if (scene.trail) {
         scene.trail.forEach((t, i) => {
@@ -307,8 +378,11 @@
       const anchored = new Set((replay.moves || []).filter((m) => m.anchor).map((m) => m.id));
       // Where everything stood when the turn began (frame 0), for the arrow reveal.
       const F0 = replay.frames[0];
+      const m0 = 2 + replay.ids.length * 2; // movers come after the pucks in each frame
+      const moverCount = Math.max(0, (F0.length - m0) / 2);
       const start = {
         ...base,
+        movers: Array.from({ length: moverCount }, (_, i) => [F0[m0 + i * 2], F0[m0 + i * 2 + 1]]),
         ball: { x: F0[0], y: F0[1] },
         pucks: base.pucks.map((p) => {
           const n = index.get(p.id);
@@ -336,6 +410,7 @@
           scene = {
             ...base,
             arrows: [],
+            movers: Array.from({ length: moverCount }, (_, n) => [at(m0 + n * 2), at(m0 + n * 2 + 1)]),
             ball: { x: at(0), y: at(1) },
             pucks: base.pucks.map((p) => {
               const n = index.get(p.id);
@@ -376,10 +451,24 @@
       get orient() { return orient; },
       /** Width / height of the drawn pitch in the current orientation. */
       get aspect() { return view().w / view().h; },
+      /** Follow the room's map (from a state message): its field and where the movers are now. */
+      setMap(s) {
+        movers = s.movers || [];
+        if (s.field.id === field.id) return;
+        field = s.field;
+        W = field.w;
+        H = field.h;
+        S = W / 1000;
+        MX = MX0 * S;
+        MY = (orient === 'land' ? MY_LAND : MY_PORTRAIT) * S;
+        canvas.style.aspectRatio = `${view().w} / ${view().h}`;
+        canvas.width = 0; // force a resize + redraw
+        fit();
+      },
       setOrient(o) {
         if (o === orient) return;
         orient = o;
-        MY = o === 'land' ? MY_LAND : MY_PORTRAIT;
+        MY = (o === 'land' ? MY_LAND : MY_PORTRAIT) * S;
         canvas.classList.toggle('portrait', o !== 'land');
         canvas.style.aspectRatio = `${view().w} / ${view().h}`;
         canvas.width = 0; // force a resize + redraw

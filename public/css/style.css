@@ -509,6 +509,17 @@ button, input, textarea { font: inherit; }
 .slot.sc-pick:hover { filter: brightness(1.08); }
 .slot.sc-driver { outline: 4px solid var(--accent); outline-offset: 2px; }
 .sc-extra-slot { border-color: var(--c); color: var(--ink); font-size: 1em; flex-wrap: wrap; }
+/* map picker (TV lobby) */
+.sc-maps { margin-top: 1.2em; display: flex; flex-direction: column; align-items: center; gap: 0.7em; }
+.sc-map-btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5em; }
+.sc-map-btn { display: flex; flex-direction: column; align-items: center; padding: 0.45em 0.9em; line-height: 1.15; }
+.sc-map-btn small { font-size: 0.7em; opacity: 0.8; }
+.sc-map-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.sc-map-icon { font-size: 1.4em; }
+.sc-map-preview { display: flex; flex-direction: column; align-items: center; gap: 0.4em; max-width: 30em; text-align: center; }
+.sc-map-canvas { width: 22em; }
+.sc-map-canvas .sc-pitch { box-shadow: var(--shadow); }
+.sc-map-line small { font-size: 0.85em; }
 /* phone: switch between your two pucks */
 .sc-extra-picks { display: flex; flex-direction: column; gap: 0.4rem; width: 100%; }
 .sc-switch-btn { border: 2px solid var(--accent); }

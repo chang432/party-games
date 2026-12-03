@@ -8,6 +8,7 @@ const { io: connect } = require('socket.io-client');
 const { createServer } = require('../server/index');
 const { Room, BOOST_EVERY } = require('../server/games/soccer/game');
 const { simulate, formation, launchSpeed, stoppingDistance, FIELD, PUCK_R, MAX_TRAVEL, BOOST, PUCK_DECEL } = require('../server/games/soccer/physics');
+const { MAPS, MAP_BY_ID, moverAt } = require('../server/games/soccer/maps');
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -470,5 +471,128 @@ test('uneven teams: if the captain drops out, the next player on the team become
   room.detach(b, 'sock-b');
   assert.equal(room.hostView().extraCaptain, d.id);
   assert.ok(room.handleAction('player:extra', d, { id: d.id }));
+  room.destroy();
+});
+
+test('maps: kickoff spots are clear of obstacles, movers and each other on every map', () => {
+  for (const map of MAPS) {
+    for (const t of [0, 1.3, 2.7, 5.1]) {
+      for (let n = 1; n < map.maxPlayers; n++) {
+        for (const team of ['L', 'R']) {
+          const spots = formation(n, team, map, t);
+          assert.equal(spots.length, n);
+          for (const s of spots) {
+            assert.ok(team === 'L' ? s.x < map.w / 2 : s.x > map.w / 2, `${map.id} n=${n} in own half`);
+            assert.ok(s.y >= PUCK_R && s.y <= map.h - PUCK_R && s.x >= PUCK_R && s.x <= map.w - PUCK_R);
+            for (const o of map.obstacles) {
+              const d = o.kind === 'box'
+                ? Math.hypot(s.x - Math.max(o.x, Math.min(o.x + o.w, s.x)), s.y - Math.max(o.y, Math.min(o.y + o.h, s.y)))
+                : Math.hypot(s.x - o.x, s.y - o.y) - o.r;
+              assert.ok(d > PUCK_R, `${map.id} n=${n} ${team}: spot on an obstacle`);
+            }
+            for (const m of map.movers) {
+              const at = moverAt(m, t);
+              assert.ok(Math.hypot(s.x - at.x, s.y - at.y) > PUCK_R + m.r, `${map.id} n=${n} t=${t}: spot on a mover`);
+            }
+          }
+          for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+            assert.ok(Math.hypot(spots[i].x - spots[j].x, spots[i].y - spots[j].y) > PUCK_R * 2, `${map.id} n=${n} overlap`);
+          }
+        }
+      }
+    }
+    // The ball's kickoff spot is clear too.
+    const c = { x: map.w / 2, y: map.h / 2 };
+    for (const o of map.obstacles.filter((q) => q.kind === 'circle')) assert.ok(Math.hypot(c.x - o.x, c.y - o.y) > o.r + 40, map.id);
+    for (const m of map.movers) for (let t = 0; t < m.period; t += 0.1) {
+      const at = moverAt(m, t);
+      assert.ok(Math.hypot(c.x - at.x, c.y - at.y) > m.r + 40, `${map.id}: a mover runs over the centre spot`);
+    }
+  }
+});
+
+test('maps: six, all 5:3 and mirror-symmetric; two take 12 v 12, one of them without obstacles', () => {
+  assert.equal(MAPS.length, 6);
+  assert.ok(MAPS.some((m) => m.maxPlayers === 24 && m.obstacles.length + m.movers.length > 0));
+  assert.ok(MAPS.some((m) => m.maxPlayers === 24 && m.obstacles.length + m.movers.length === 0));
+  assert.ok(MAPS.some((m) => m.obstacles.length > 0));
+  assert.ok(MAPS.some((m) => m.movers.length > 0));
+  for (const m of MAPS) {
+    assert.equal(m.w * 3, m.h * 5, m.id);
+    for (const o of m.obstacles) {
+      const mirror = m.obstacles.some((q) => q.kind === o.kind
+        && (o.kind === 'box' ? q.x === m.w - o.x - o.w && q.y === o.y : q.x === m.w - o.x && q.y === o.y && q.r === o.r));
+      assert.ok(mirror, `${m.id}: obstacle without a mirror twin`);
+    }
+  }
+});
+
+test('physics: a bumper fires the ball away; a wall block stops it', () => {
+  const pinball = MAP_BY_ID.pinball;
+  const b = pinball.obstacles[0]; // (500, 110), r 42
+  // Roll a puck into the bumper from below and compare to a plain post.
+  const puck = [{ id: 'a', team: 'L', x: b.x, y: b.y + 160, angle: -Math.PI / 2, power: 0.35 }];
+  const hit = simulate(puck, { x: 100, y: 500 }, { map: pinball });
+  assert.ok(hit.pucks[0].y > b.y + b.r + PUCK_R - 1, 'never goes through the bumper');
+  const dull = { ...pinball, obstacles: [{ ...b, bounce: 0.75 }] };
+  const soft = simulate(puck, { x: 100, y: 500 }, { map: dull });
+  assert.ok(hit.pucks[0].y > soft.pucks[0].y + 20, 'the bumper sends it back further than a plain post');
+
+  const fortress = MAP_BY_ID.fortress;
+  // Shot straight at the left goal: the shield wall blocks it.
+  const shot = simulate([{ id: 'a', team: 'R', x: 400, y: 300, angle: Math.PI, power: 1 }], { x: 360, y: 300 }, { map: fortress });
+  assert.equal(shot.goal, null, 'the wall in front of goal blocks a straight shot');
+  assert.ok(shot.ball.x > 134, 'ball stays in front of the wall');
+  const open = simulate([{ id: 'a', team: 'R', x: 400, y: 300, angle: Math.PI, power: 1 }], { x: 360, y: 300 });
+  assert.equal(open.goal?.team, 'R', 'same shot scores on the plain pitch');
+});
+
+test('physics: movers move with the play clock, shove things, and are recorded in the frames', () => {
+  const map = MAP_BY_ID.rushhour;
+  const car = map.movers[0];
+  // A puck parked in the car's lane, and another puck moving so the turn lasts a while.
+  const pucks = [
+    { id: 'parked', team: 'L', x: 500, y: car.cy, angle: 0, power: 0 },
+    { id: 'runner', team: 'R', x: 900, y: 560, angle: Math.PI, power: 1 }
+  ];
+  const r = simulate(pucks, { x: 500, y: 300 }, { map, t0: 0 });
+  assert.ok(r.t > 1, 'clock advanced');
+  assert.equal(r.frames[0].length, 2 + 2 * 2 + 2 * map.movers.length);
+  const last = r.frames.at(-1);
+  const at = moverAt(car, r.t);
+  assert.ok(Math.abs(last[6] - at.x) <= 1 && Math.abs(last[7] - at.y) <= 1, 'frames end where the car is');
+  assert.ok(Math.hypot(r.pucks[0].x - 500, r.pucks[0].y - car.cy) > 20, 'the parked puck got shoved');
+  assert.ok(r.stats.parked.distance > 20);
+  // Deterministic for the same start time.
+  assert.deepEqual(simulate(pucks, { x: 500, y: 300 }, { map, t0: 0 }).frames, r.frames);
+});
+
+test('maps: the TV picks a map; its size sets the room limit and the mega stadium takes 24', () => {
+  const { room } = setup(['a', 'b']);
+  assert.equal(room.hostView().settings.map, 'classic');
+  assert.equal(room.hostView().maps.length, 6);
+  assert.equal(room.updateSettings({ map: 'nope' }), false);
+  assert.ok(room.updateSettings({ map: 'rushhour' }));
+  const v = room.hostView();
+  assert.equal(v.field.id, 'rushhour');
+  assert.equal(v.movers.length, 4);
+  for (let i = 0; i < 10; i++) assert.ok(room.join(`p${i}`).player);
+  assert.equal(room.join('full').error, 'That room is full.', '12 is the limit on a normal map');
+
+  assert.ok(room.updateSettings({ map: 'mega' }));
+  for (let i = 0; i < 12; i++) assert.ok(room.join(`q${i}`).player, `player ${13 + i}`);
+  assert.ok(room.join('toomany').error);
+  assert.equal(room.updateSettings({ map: 'classic' }), false, 'too many players for a small map');
+  for (const p of room.list) room.attach(p, `sock-${p.name}`);
+  assert.equal(room.list.filter((p) => p.team === 'L').length, 12);
+
+  startPlanning(room);
+  assert.equal(room.hostView().field.w, 1500);
+  assert.equal(room.hostView().pucks.length, 24);
+  assert.equal(room.hostView().maps, undefined, 'the map list is only sent in the lobby');
+  for (const p of room.list) room.setMove(p, { angle: 0, power: 0.5 });
+  assert.equal(room.phase, 'playing');
+  assert.ok(room.clock > 0, 'movers moved');
+  assert.equal(room.hostView().replay.frames[0].length, 2 + 24 * 2 + 2 * 2);
   room.destroy();
 });

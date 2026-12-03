@@ -556,6 +556,12 @@
     ];
   }
 
+  // Which pitch the TV has picked.
+  function mapLine(s) {
+    const map = s.maps?.find((m) => m.id === s.settings.map);
+    return map && h('p', { class: 'center sc-map-line' }, `${map.icon} Map: `, h('b', { text: map.name }), h('br'), h('small', { class: 'muted', text: map.desc }));
+  }
+
   function lobbyScreen(s) {
     const team = s.teams[s.me.team];
     const other = s.teams[s.me.team === 'L' ? 'R' : 'L'];
@@ -565,6 +571,7 @@
       h('div', { class: 'big-emoji', text: '⚽' }),
       h('h2', { class: 'center' }, 'You’re on ', h('span', { style: { color: team.color }, text: team.name })),
       h('p', { class: 'center muted', text: mates.length ? `With ${mates.join(', ')}` : 'Just you so far.' }),
+      mapLine(s),
       extraPanel(s),
       h('button', { class: 'btn ghost block', text: `Switch to ${other.name}`, onclick: () => socket.emit('player:team', { team: other.key }) }),
       s.me.vip
@@ -660,11 +667,11 @@
     if (!s || s.role !== 'player') return;
     let key;
     let build;
-    if (s.phase !== 'lobby' && s.phase !== 'end') ensurePitch(s);
+    if (s.phase !== 'lobby' && s.phase !== 'end') { ensurePitch(s); pitch.setMap(s); }
 
     switch (s.phase) {
       case 'lobby':
-        key = `lobby:${s.me.team}:${s.me.vip}:${s.canStart}:${s.extraTeam}:${s.extraBy}:${s.extraCaptain}:${s.players.map((p) => p.team + p.name + p.connected).join()}`;
+        key = `lobby:${s.me.team}:${s.me.vip}:${s.canStart}:${s.extraTeam}:${s.extraBy}:${s.extraCaptain}:${s.settings.map}:${s.players.map((p) => p.team + p.name + p.connected).join()}`;
         build = () => lobbyScreen(s);
         break;
       case 'kickoff':

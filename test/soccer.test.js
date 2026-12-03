@@ -96,6 +96,7 @@ test('teammates see each other’s live aim before locking in; opponents never d
   rooms.push(room);
   const [a, b, c] = ['a', 'b', 'c'].map((n) => { const { player } = room.join(n); room.attach(player, `sock-${n}`); return player; });
   // a, c are L; b is R
+  room.updateSettings({ extra: false }); // plain 2 v 1, no extra puck
   startPlanning(room);
   assert.equal(room.setAim(a, { angle: 1, power: 0.4 }), true);
   assert.deepEqual(sent.map((m) => m.socketId), ['sock-c'], 'only the teammate is told');
@@ -240,6 +241,100 @@ test('lobby: players are balanced across teams, can switch, and both teams need 
   room.destroy();
 });
 
+test('uneven teams: the smaller side gets an extra puck, driven by whoever its captain picks', () => {
+  const { room, players } = setup(['a', 'b', 'c', 'd', 'e']);
+  const [a, b, c, d, e] = players; // a, c, e are L; b, d are R
+  assert.equal(room.hostView().extraTeam, 'R');
+  assert.equal(room.hostView().extraBy, null, 'nobody picked yet');
+  assert.equal(room.playerView(d).extraCaptain, b.id, 'the top player on the smaller team is captain');
+  assert.equal(room.handleAction('player:extra', a, { id: a.id }), false, 'the bigger team can’t pick');
+  assert.equal(room.handleAction('player:extra', d, { id: d.id }), false, 'only the captain picks');
+  assert.equal(room.handleAction('player:extra', b, { id: a.id }), false, 'must be on the smaller team');
+  assert.ok(room.handleAction('player:extra', b, { id: d.id }));
+  assert.equal(room.playerView(b).extraBy, d.id);
+  assert.ok(room.handleAction('player:extra', b, { id: null }), 'captain can undo the pick');
+  assert.equal(room.hostView().extraBy, null);
+  assert.ok(room.updateSettings({ extraBy: d.id }), 'the TV can pick too');
+  assert.ok(room.handleAction('player:extra', b, { id: b.id }), 'captain can pick themselves');
+  assert.equal(room.hostView().extraBy, b.id);
+  startPlanning(room);
+
+  const v = room.hostView();
+  assert.equal(v.pucks.length, 6);
+  const extra = v.pucks.find((p) => p.extra);
+  assert.deepEqual({ team: extra.team, owner: extra.owner }, { team: 'R', owner: b.id });
+  assert.deepEqual(room.playerView(b).myPucks.map((p) => p.extra), [false, true]);
+  assert.equal(room.playerView(d).myPucks.length, 1);
+  assert.equal(room.setMove(d, { puck: extra.id, angle: 0, power: 0.5 }).ok, false, 'only the driver aims it');
+
+  // Teammates see the extra puck's plan like anyone else's; the driver isn't ready until both are in.
+  for (const p of [a, c, d, e]) room.setMove(p, { angle: 0, power: 0 });
+  assert.ok(room.setMove(b, { angle: Math.PI, power: 0.4 }).ok);
+  assert.equal(room.hostView().players.find((p) => p.id === b.id).ready, false);
+  assert.equal(room.phase, 'planning');
+  assert.ok(room.setAim(b, { puck: extra.id, angle: 1, power: 0.3 }));
+  assert.deepEqual(room.playerView(d).teamMoves.map((m) => m.id).sort(), [b.id, extra.id].sort());
+  assert.ok(room.setMove(b, { puck: extra.id, angle: Math.PI, power: 0.6 }).ok);
+  assert.equal(room.phase, 'playing');
+  assert.equal(room.hostView().replay.ids.length, 6);
+
+  // Stats from the extra puck go to its driver.
+  const ran = room.replayResult.stats;
+  assert.ok(ran[extra.id].distance > 0);
+  assert.equal(room.statsFor(b.id).distance, ran[b.id].distance + ran[extra.id].distance, 'both pucks’ running counted');
+  room.clearTimer();
+  room.afterReplay();
+  assert.ok(!room.stats.has(extra.id));
+
+  // If the driver drops out, a teammate takes over the extra puck next turn.
+  room.detach(b, 'sock-b');
+  for (const p of [a, c, d, e]) room.setMove(p, { angle: 0, power: 0 });
+  room.clearTimer();
+  room.afterReplay();
+  assert.equal(room.hostView().pucks.find((p) => p.extra).owner, d.id);
+  assert.equal(room.playerView(d).myPucks.length, 2);
+  room.destroy();
+});
+
+test('uneven teams: someone is drawn if nobody volunteers; even teams or the setting off mean no extra', () => {
+  const { room, players } = setup(['a', 'b', 'c']);
+  startPlanning(room);
+  const extra = room.hostView().pucks.find((p) => p.extra);
+  assert.equal(extra.owner, players[1].id, 'the only player on the smaller team');
+
+  const even = setup(['a', 'b', 'c', 'd']).room;
+  assert.equal(even.hostView().extraTeam, null);
+  startPlanning(even);
+  assert.ok(!even.hostView().pucks.some((p) => p.extra));
+
+  const off = setup(['a', 'b', 'c']).room;
+  assert.ok(off.updateSettings({ extra: false }));
+  assert.equal(off.hostView().extraTeam, null);
+  startPlanning(off);
+  assert.equal(off.hostView().pucks.length, 3);
+});
+
+test('uneven teams: a goal by the extra puck counts for its driver', () => {
+  const { room, players } = setup(['a', 'b', 'c']);
+  const [a, b, c] = players;
+  startPlanning(room);
+  const extra = room.hostView().pucks.find((p) => p.extra);
+  room.pos.set(extra.id, { x: 240, y: 300 });
+  room.pos.set(b.id, { x: 900, y: 100 });
+  room.ball = { x: 180, y: 300 };
+  room.setMove(a, { angle: 0, power: 0 });
+  room.setMove(c, { angle: 0, power: 0 });
+  room.setMove(b, { angle: 0, power: 0 });
+  room.setMove(b, { puck: extra.id, angle: Math.PI, power: 1 });
+  assert.equal(room.phase, 'playing');
+  room.clearTimer();
+  room.afterReplay();
+  assert.equal(room.phase, 'goal');
+  assert.equal(room.lastGoal.scorerId, b.id);
+  assert.equal(b.goals, 1);
+  room.destroy();
+});
+
 test('a turn: moves are validated, teammates see each other’s plans, opponents don’t', () => {
   const { room, players } = setup();
   const [a, b, c] = players; // a, c are L; b is R
@@ -367,4 +462,13 @@ test('sockets: full game over the wire with the timers running', async () => {
   for (const s of [host, stray, ...phones]) s.close();
   io.close();
   server.close();
+});
+
+test('uneven teams: if the captain drops out, the next player on the team becomes captain', () => {
+  const { room, players } = setup(['a', 'b', 'c', 'd', 'e']);
+  const [, b, , d] = players; // b, d are R
+  room.detach(b, 'sock-b');
+  assert.equal(room.hostView().extraCaptain, d.id);
+  assert.ok(room.handleAction('player:extra', d, { id: d.id }));
+  room.destroy();
 });

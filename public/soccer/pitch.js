@@ -399,20 +399,20 @@
     };
   }
 
-  /** Puck display list from a state message. */
+  /** Puck display list from a state message. The extra puck (uneven teams) is labelled after its driver, with a 2. */
   function puckScene(s, meId) {
     const byId = new Map(s.players.map((p) => [p.id, p]));
     return s.pucks.map((pk) => {
-      const p = byId.get(pk.id);
+      const p = byId.get(pk.owner ?? pk.id);
       const name = p?.name ?? '?';
       return {
         ...pk,
-        name,
-        initials: name.slice(0, 2),
-        me: pk.id === meId,
+        name: pk.extra ? `${name} ²` : name,
+        initials: pk.extra ? `${name.slice(0, 1)}2` : name.slice(0, 2),
+        me: meId != null && (pk.id === meId || pk.owner === meId),
         off: p ? !p.connected : true,
-        ready: Boolean(p?.ready),
-        boostReady: s.phase === 'planning' && p?.boostIn === 0
+        ready: Boolean(pk.ready ?? p?.ready),
+        boostReady: s.phase === 'planning' && (pk.extra ? pk.boostIn : p?.boostIn) === 0
       };
     });
   }

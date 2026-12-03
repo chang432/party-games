@@ -63,10 +63,21 @@
   function lobby(s) {
     const col = (t) => {
       const members = s.players.filter((p) => p.team === t);
+      // Uneven teams: the smaller side gets an extra puck. Tap a player here to pick its driver.
+      const extra = s.extraTeam === t;
+      const driver = extra && members.find((p) => p.id === s.extraBy);
       return h('div', { class: 'sc-team-col', style: { '--c': s.teams[t].color } },
-        h('div', { class: 'sc-team-head', text: `${s.teams[t].name} · ${members.length}` }),
+        h('div', { class: 'sc-team-head', text: `${s.teams[t].name} · ${members.length}${extra ? ' + 1' : ''}` }),
         members.length === 0 && h('div', { class: 'slot', text: 'nobody yet' }),
-        members.map((p) => h('div', { class: `slot filled${p.connected ? '' : ' off'}`, style: { '--c': s.teams[t].color } }, p.vip ? '★ ' : '', p.name)));
+        members.map((p) => h(extra ? 'button' : 'div', {
+          class: `slot filled${p.connected ? '' : ' off'}${extra ? ' sc-pick' : ''}${p === driver ? ' sc-driver' : ''}`,
+          style: { '--c': s.teams[t].color },
+          title: extra ? (p === driver ? 'Tap to draw someone at random instead' : `Tap so ${p.name} controls the extra puck`) : null,
+          onclick: extra ? () => socket.emit('game:settings', { extraBy: p === driver ? null : p.id }) : null
+        }, p.vip ? '★ ' : '', p.name, p === driver ? ' ×2' : '')),
+        extra && h('div', { class: 'slot sc-extra-slot' },
+          '➕ Extra puck · ', driver ? h('b', { text: driver.name }) : 'drawn at kickoff',
+          h('small', { class: 'muted', text: driver ? ' controls two' : ' (their captain picks, or tap a name)' })));
     };
     const count = s.players.filter((p) => p.connected).length;
     const reason = count < s.minPlayers ? `Need ${s.minPlayers - count} more player${s.minPlayers - count === 1 ? '' : 's'}`
@@ -88,10 +99,17 @@
               class: `btn ${n === s.settings.goals ? '' : 'ghost'} sk-round-btn`, text: n,
               onclick: () => socket.emit('game:settings', { goals: n })
             })),
-            h('button', { class: 'btn ghost sk-round-btn', text: '🔀 Shuffle teams', onclick: () => socket.emit('game:settings', { shuffle: true }) })
+            h('button', { class: 'btn ghost sk-round-btn', text: '🔀 Shuffle teams', onclick: () => socket.emit('game:settings', { shuffle: true }) }),
+            h('button', {
+              class: `btn ${s.settings.extra ? '' : 'ghost'} sk-round-btn`,
+              text: `⚖️ Even out teams: ${s.settings.extra ? 'on' : 'off'}`,
+              title: 'If teams are uneven, one player on the smaller team controls an extra puck',
+              onclick: () => socket.emit('game:settings', { extra: !s.settings.extra })
+            })
           ),
           h('button', { class: 'btn', disabled: !s.canStart, onclick: () => socket.emit('game:start'), text: reason }),
-          h('div', { class: 'muted', text: 'Players can switch teams on their phones. The ★ player can also start.' })
+          h('div', { class: 'muted', text: 'Players can switch teams on their phones. The ★ player can also start.' }),
+          s.extraTeam && h('div', { class: 'muted', text: `Teams are uneven, so ${s.teams[s.extraTeam].name} gets an extra puck. One of them aims two pucks each turn.` })
         )
       )
     );

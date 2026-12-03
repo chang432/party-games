@@ -9,6 +9,10 @@
 // Every BOOST_EVERY turns each player's ⚡ boost charges: one move that goes BOOST× as far.
 // A goal is followed by a slow-motion replay of the build-up, and the end screen shows
 // per-player stats (distance run, hits dealt and taken, ball touches, …).
+//
+// Uneven teams: the smaller side gets one extra puck, steered by one of its players (who then
+// aims two pucks a turn). In the lobby the smaller team's captain (its top player) picks who on
+// their phone, or the TV taps a name; otherwise someone is drawn at kickoff. The extra puck's stats and goals count for its driver.
 
 const { BaseRoom, shuffle, uid, dur } = require('../../room');
 const { FIELD, PUCK_R, BALL_R, MAX_TRAVEL, BOOST, simulate, formation } = require('./physics');
@@ -43,7 +47,8 @@ class Room extends BaseRoom {
 
   constructor(code, emit) {
     super(code, emit);
-    this.settings = { goals: DEFAULT_GOALS };
+    this.settings = { goals: DEFAULT_GOALS, extra: true };
+    this.extraBy = null; // lobby pick: id of the player who'll drive the extra puck
     this.resetGame();
   }
 
@@ -61,7 +66,76 @@ class Room extends BaseRoom {
     this.winner = null;
     this.stats = new Map();
     this.drawings = { L: [], R: [] }; // per-team sketches on the pitch: [{ id, by, color, pts: [[x, y], …] }]
-    this.boostUsed = new Map(); // player id → turn they last boosted (0 = never)
+    this.boostUsed = new Map(); // puck id → turn it last boosted (0 = never)
+    this.extra = null; // { id, team, owner } while the smaller team has an extra puck
+  }
+
+  // ---------- pucks ----------
+  // A puck's id is its player's id, except the extra puck, whose id is `<owner id>+`.
+
+  /** Ids of every puck on the pitch, in a stable order. */
+  get puckIds() {
+    const ids = this.list.filter((p) => this.pos.has(p.id)).map((p) => p.id);
+    if (this.extra && this.pos.has(this.extra.id)) ids.push(this.extra.id);
+    return ids;
+  }
+
+  /** The player who controls a puck. */
+  ownerOf(puckId) {
+    return this.players.get(this.extra?.id === puckId ? this.extra.owner : puckId) || null;
+  }
+
+  teamOf(puckId) {
+    return this.extra?.id === puckId ? this.extra.team : this.players.get(puckId)?.team;
+  }
+
+  /** The pucks `player` aims: their own, plus the extra one if they drive it. */
+  pucksOf(player) {
+    const ids = this.pos.has(player.id) ? [player.id] : [];
+    if (this.extra?.owner === player.id && this.pos.has(this.extra.id)) ids.push(this.extra.id);
+    return ids;
+  }
+
+  /** Every puck of this player's has a locked-in move. */
+  isReady(player) {
+    const ids = this.pucksOf(player);
+    return ids.length > 0 && ids.every((id) => this.moves.has(id));
+  }
+
+  /** The team that gets an extra puck in the lobby as it stands now, or null if even (or turned off). */
+  get extraTeam() {
+    if (!this.settings.extra) return null;
+    const l = this.teamCount('L');
+    const r = this.teamCount('R');
+    return l === r || !l || !r ? null : l < r ? 'L' : 'R';
+  }
+
+  /** Who'll drive the extra puck: the lobby pick if it's still valid, else null (drawn at kickoff). */
+  get extraDriver() {
+    const team = this.extraTeam;
+    const p = team && this.players.get(this.extraBy);
+    return p && p.team === team ? p : null;
+  }
+
+  /** The smaller team's captain: its top (first-joined, still connected) player, who picks the driver. */
+  get extraCaptain() {
+    const team = this.extraTeam;
+    return team ? this.connected.find((p) => p.team === team) || null : null;
+  }
+
+  /** Set who drives the extra puck (null = draw at kickoff). Must be on the smaller team. */
+  setExtraBy(id) {
+    if (this.phase !== 'lobby' || !this.extraTeam) return false;
+    if (id != null && this.players.get(id)?.team !== this.extraTeam) return false;
+    this.extraBy = id ?? null;
+    this.broadcast();
+    return true;
+  }
+
+  /** The captain of the smaller team picks a teammate (or themselves) to control two pucks. */
+  captainPicksExtra(player, id) {
+    if (!player || player !== this.extraCaptain) return false;
+    return this.setExtraBy(id);
   }
 
   statsFor(id) {
@@ -69,9 +143,9 @@ class Room extends BaseRoom {
     return this.stats.get(id);
   }
 
-  /** Turns until this player's boost is ready (0 = ready now). */
-  boostIn(player) {
-    return Math.max(0, BOOST_EVERY - (this.turn - (this.boostUsed.get(player.id) || 0)));
+  /** Turns until this puck's boost is ready (0 = ready now). */
+  boostIn(puckId) {
+    return Math.max(0, BOOST_EVERY - (this.turn - (this.boostUsed.get(puckId) || 0)));
   }
 
   teamCount(team) { return this.list.filter((p) => p.team === team).length; }
@@ -98,6 +172,15 @@ class Room extends BaseRoom {
       this.broadcast();
       return true;
     }
+    if (settings && 'extra' in settings) {
+      this.settings.extra = Boolean(settings.extra);
+      this.broadcast();
+      return true;
+    }
+    // The TV picks who drives the extra puck (null = draw someone at kickoff).
+    if (settings && 'extraBy' in settings) {
+      return this.setExtraBy(settings.extraBy);
+    }
     const goals = Number(settings?.goals);
     if (!GOAL_OPTIONS.includes(goals)) return false;
     this.settings.goals = goals;
@@ -120,6 +203,11 @@ class Room extends BaseRoom {
     this.clearTimer();
     this.resetGame();
     for (const p of this.list) { p.score = 0; p.goals = 0; this.statsFor(p.id); }
+    const team = this.extraTeam;
+    if (team) {
+      const owner = this.extraDriver || shuffle(this.list.filter((p) => p.team === team))[0];
+      this.extra = { id: `${owner.id}+`, team, owner: owner.id };
+    }
     this.placeForKickoff();
     this.phase = 'kickoff';
     this.setTimer(dur(KICKOFF_MS), () => this.beginPlanning());
@@ -140,14 +228,21 @@ class Room extends BaseRoom {
   placeForKickoff() {
     this.ball = { x: FIELD.w / 2, y: FIELD.h / 2 };
     for (const team of ['L', 'R']) {
-      const members = this.list.filter((p) => p.team === team);
-      const spots = formation(members.length, team);
-      members.forEach((p, i) => this.pos.set(p.id, { ...spots[i] }));
+      const ids = this.list.filter((p) => p.team === team).map((p) => p.id);
+      if (this.extra?.team === team) ids.push(this.extra.id);
+      const spots = formation(ids.length, team);
+      ids.forEach((id, i) => this.pos.set(id, { ...spots[i] }));
     }
   }
 
   beginPlanning() {
     this.turn += 1;
+    // The extra puck's driver has dropped out: hand it to a teammate who's still here.
+    const driver = this.extra && this.players.get(this.extra.owner);
+    if (driver && !driver.connected) {
+      const next = this.connected.find((p) => p.team === this.extra.team);
+      if (next) this.extra.owner = next.id;
+    }
     this.moves = new Map();
     this.aims = new Map();
     this.replay = null;
@@ -157,20 +252,27 @@ class Room extends BaseRoom {
     this.broadcast();
   }
 
+  /** The puck a phone's message is about: `payload.puck` if it's one of theirs, else their own. */
+  puckFor(player, payload) {
+    const id = payload?.puck == null ? player.id : String(payload.puck);
+    return this.pucksOf(player).includes(id) ? id : null;
+  }
+
   setMove(player, payload) {
     if (this.phase !== 'planning') return { ok: false, error: 'Not now.' };
-    if (!this.pos.has(player.id)) return { ok: false, error: 'You’re not on the pitch.' };
+    const puck = this.puckFor(player, payload);
+    if (!puck) return { ok: false, error: 'You’re not on the pitch.' };
     const angle = Number(payload?.angle);
     const power = Number(payload?.power);
     if (!Number.isFinite(angle) || !Number.isFinite(power) || power < 0 || power > 1) return { ok: false, error: 'Bad move.' };
     // Boosting a "stay put" would just waste the charge, so it's ignored.
     const boost = Boolean(payload?.boost) && power > 0;
-    if (boost && this.boostIn(player) > 0) return { ok: false, error: 'Your boost isn’t charged yet.' };
+    if (boost && this.boostIn(puck) > 0) return { ok: false, error: 'Your boost isn’t charged yet.' };
     const move = { angle: Math.atan2(Math.sin(angle), Math.cos(angle)), power: Math.round(power * 1000) / 1000 };
     if (boost) move.boost = true;
     // "Anchor in": don't move, but be much heavier this turn (defence).
     if (payload?.anchor && move.power === 0) { move.angle = 0; move.anchor = true; }
-    this.moves.set(player.id, move);
+    this.moves.set(puck, move);
     if (!this.checkAllReady()) this.broadcast();
     return { ok: true };
   }
@@ -180,14 +282,16 @@ class Room extends BaseRoom {
    * 'aims' event rather than a full state broadcast, since it fires many times a second.
    */
   setAim(player, payload) {
-    if (this.phase !== 'planning' || !this.pos.has(player.id)) return false;
-    if (payload == null) {
-      this.aims.delete(player.id);
+    if (this.phase !== 'planning') return false;
+    const puck = this.puckFor(player, payload);
+    if (!puck) return false;
+    if (payload == null || payload.clear) {
+      this.aims.delete(puck);
     } else {
       const angle = Number(payload.angle);
       const power = Number(payload.power);
       if (!Number.isFinite(angle) || !Number.isFinite(power) || power < 0 || power > 1) return false;
-      this.aims.set(player.id, { angle, power: Math.round(power * 1000) / 1000, boost: Boolean(payload.boost) && power > 0 });
+      this.aims.set(puck, { angle, power: Math.round(power * 1000) / 1000, boost: Boolean(payload.boost) && power > 0 });
     }
     for (const q of this.list) {
       if (q !== player && q.team === player.team && q.socketId) this.emit(q.socketId, 'aims', { turn: this.turn, moves: this.teamMovesFor(q) });
@@ -199,12 +303,13 @@ class Room extends BaseRoom {
   teamMovesFor(player) {
     if (this.phase !== 'planning') return [];
     const out = [];
-    for (const q of this.list) {
-      if (q === player || q.team !== player.team) continue;
-      const locked = this.moves.get(q.id);
-      const live = this.aims.get(q.id);
-      if (locked) out.push({ id: q.id, ...locked, locked: true });
-      else if (live) out.push({ id: q.id, ...live, locked: false });
+    const mine = this.pucksOf(player);
+    for (const id of this.puckIds) {
+      if (mine.includes(id) || this.teamOf(id) !== player.team) continue;
+      const locked = this.moves.get(id);
+      const live = this.aims.get(id);
+      if (locked) out.push({ id, ...locked, locked: true });
+      else if (live) out.push({ id, ...live, locked: false });
     }
     return out;
   }
@@ -255,9 +360,10 @@ class Room extends BaseRoom {
     return true;
   }
 
-  unsetMove(player) {
-    if (this.phase !== 'planning' || !this.moves.has(player.id)) return false;
-    this.moves.delete(player.id);
+  unsetMove(player, payload) {
+    const puck = this.puckFor(player, payload);
+    if (this.phase !== 'planning' || !puck || !this.moves.has(puck)) return false;
+    this.moves.delete(puck);
     this.broadcast();
     return true;
   }
@@ -265,8 +371,8 @@ class Room extends BaseRoom {
   /** Everyone still connected has locked in → play the turn now. */
   checkAllReady() {
     if (this.phase !== 'planning') return false;
-    const on = this.connected.filter((p) => this.pos.has(p.id));
-    if (on.length === 0 || on.some((p) => !this.moves.has(p.id))) return false;
+    const on = this.connected.filter((p) => this.pucksOf(p).length);
+    if (on.length === 0 || on.some((p) => !this.isReady(p))) return false;
     this.playTurn();
     return true;
   }
@@ -288,15 +394,16 @@ class Room extends BaseRoom {
     this.clearTimer();
     // Nobody's here: pause on this turn instead of playing empty turns forever.
     if (this.connected.length === 0) return;
-    const pucks = this.list.filter((p) => this.pos.has(p.id)).map((p) => {
-      const at = this.pos.get(p.id);
+    const pucks = this.puckIds.map((id) => {
+      const at = this.pos.get(id);
       // No move (timed out or disconnected) → anchored in: stays put and is heavy this turn.
-      const move = this.moves.get(p.id) || { angle: 0, power: 0, anchor: true };
-      return { id: p.id, team: p.team, x: at.x, y: at.y, ...move };
+      const move = this.moves.get(id) || { angle: 0, power: 0, anchor: true };
+      return { id, team: this.teamOf(id), x: at.x, y: at.y, ...move };
     });
     const result = simulate(pucks, this.ball);
     for (const p of pucks) {
-      const st = this.statsFor(p.id);
+      // The extra puck's numbers go to whoever's driving it.
+      const st = this.statsFor(this.ownerOf(p.id)?.id ?? p.id);
       const got = result.stats[p.id];
       st.distance += got.distance;
       st.hits += got.hits;
@@ -332,9 +439,10 @@ class Room extends BaseRoom {
       this.beginPlanning();
       return;
     }
-    const { team, scorerId, ownGoal } = result.goal;
+    const { team, ownGoal } = result.goal;
+    const scorer = result.goal.scorerId == null ? null : this.ownerOf(result.goal.scorerId);
+    const scorerId = scorer ? scorer.id : null;
     this.score[team] += 1;
-    const scorer = this.players.get(scorerId);
     if (scorer && !ownGoal) { scorer.goals += 1; scorer.score += 1; }
     if (scorer && ownGoal) this.statsFor(scorer.id).ownGoals += 1;
     this.lastGoal = { team, scorerId, ownGoal, score: { ...this.score } };
@@ -381,7 +489,8 @@ class Room extends BaseRoom {
   handleAction(event, player, payload) {
     switch (event) {
       case 'player:move': return this.setMove(player, payload);
-      case 'player:unmove': return this.unsetMove(player);
+      case 'player:unmove': return this.unsetMove(player, payload);
+      case 'player:extra': return this.captainPicksExtra(player, payload?.id ?? null);
       case 'player:aim': return this.setAim(player, payload);
       case 'player:draw': return this.addDrawing(player, payload);
       case 'player:drawclear': return this.clearDrawings(player);
@@ -416,6 +525,10 @@ class Room extends BaseRoom {
       settings: this.settings,
       goalOptions: GOAL_OPTIONS,
       canStart: this.canStart,
+      // Lobby: which team would get an extra puck, and who's driving it (null = drawn at kickoff).
+      extraTeam: this.phase === 'lobby' ? this.extraTeam : this.extra?.team ?? null,
+      extraBy: this.phase === 'lobby' ? this.extraDriver?.id ?? null : this.extra?.owner ?? null,
+      extraCaptain: this.phase === 'lobby' ? this.extraCaptain?.id ?? null : null,
       teams: TEAMS,
       field: { ...FIELD, puckR: PUCK_R, ballR: BALL_R, maxTravel: MAX_TRAVEL, boost: BOOST },
       boostEvery: BOOST_EVERY,
@@ -427,13 +540,21 @@ class Room extends BaseRoom {
           ...p,
           team: full.team,
           goals: full.goals || 0,
-          ready: this.phase === 'planning' && this.moves.has(p.id),
-          boostIn: this.boostIn(full),
+          ready: this.phase === 'planning' && this.isReady(full),
+          boostIn: this.boostIn(full.id),
           stats: showStats ? this.statsView(p.id) : undefined
         };
       }),
       pucks: onPitch
-        ? this.list.filter((p) => this.pos.has(p.id)).map((p) => ({ id: p.id, team: p.team, ...this.pos.get(p.id) }))
+        ? this.puckIds.map((id) => {
+          const puck = { id, team: this.teamOf(id), ...this.pos.get(id), ready: this.phase === 'planning' && this.moves.has(id) };
+          if (id === this.extra?.id) {
+            puck.owner = this.extra.owner;
+            puck.extra = true;
+            puck.boostIn = this.boostIn(id);
+          }
+          return puck;
+        })
         : [],
       ball: this.ball,
       replay,
@@ -466,10 +587,17 @@ class Room extends BaseRoom {
     v.role = 'player';
     v.me = {
       id: p.id, name: p.name, color: p.color, score: p.score, goals: p.goals || 0, team: p.team, vip: this.vip === p,
-      boostIn: this.boostIn(p),
+      boostIn: this.boostIn(p.id),
       stats: this.phase === 'end' ? this.statsView(p.id) : undefined
     };
     v.myMove = this.phase === 'planning' ? this.moves.get(p.id) || null : null;
+    // Every puck this phone aims (two if they drive the extra one), with its boost and locked move.
+    v.myPucks = this.pucksOf(p).map((id) => ({
+      id,
+      extra: id !== p.id,
+      boostIn: this.boostIn(id),
+      move: this.phase === 'planning' ? this.moves.get(id) || null : null
+    }));
     // Teammates can see each other's planned moves, live as they aim (but not the other team's).
     v.teamMoves = this.teamMovesFor(p);
     return v;

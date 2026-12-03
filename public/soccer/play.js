@@ -6,7 +6,7 @@
   const NAME_KEY = 'party-name';
   connectionBanner(socket);
   // Edges flash in the last 5 s of aiming if I still haven't locked in.
-  Pitch.hurryFlash(() => state?.phase === 'planning' && !locked);
+  Pitch.hurryFlash(() => state?.phase === 'planning' && !allLocked());
 
   const params = new URLSearchParams(location.search);
   const urlCode = (params.get('code') || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
@@ -20,11 +20,15 @@
   let joinError = '';
   let joining = false;
   let pitch = null;
+  // aim / locked / boostOn / lastAngle are for the puck being aimed right now (`cur`). With uneven
+  // teams one player drives two pucks: the other one's state waits in `parked` until switched to.
   let aim = null; // { angle, power } being set on this phone
   let aimTurn = -1;
   let locked = false;
   let boostOn = false; // ⚡ armed for this turn's move
   let lastAngle = null; // direction of my last real aim, kept when the power bar takes power to 0
+  let cur = null; // id of the puck I'm aiming
+  const parked = new Map(); // my other puck: id → { aim, locked, boostOn, lastAngle }
   let watching = 0; // non-zero while replaying the last turn on this phone (a token, so stale callbacks are ignored)
   let drawMode = false; // ✏️ on: dragging the pitch draws for teammates instead of aiming
   let drawings = []; // my team's sketches: [{ id, color, pts: [[x, y], …] }] in field units
@@ -59,6 +63,39 @@
       drawPlanning();
     });
   }
+
+  // ---------- my pucks (two when I drive the extra one) ----------
+
+  const myPucks = () => state?.myPucks ?? [];
+  const hasTwo = () => myPucks().length > 1;
+  const curInfo = () => myPucks().find((p) => p.id === cur) || { id: cur, boostIn: state?.me.boostIn ?? 0 };
+  const allLocked = () => locked && [...parked.values()].every((p) => p.locked);
+  const puckLabel = (id) => (myPucks().find((p) => p.id === id)?.extra ? 'puck 2' : 'puck 1');
+
+  /** Fresh per-puck state for a new turn (or a reconnect mid-turn), from what the server has locked. */
+  function resetPucks(s) {
+    parked.clear();
+    const list = s.myPucks?.length ? s.myPucks : [{ id: s.me.id, move: s.myMove }];
+    list.forEach((pk, i) => {
+      const m = pk.move;
+      const st = { aim: m, locked: Boolean(m), boostOn: Boolean(m?.boost), lastAngle: m?.power > 0 ? m.angle : null };
+      if (i === 0) { cur = pk.id; ({ aim, locked, boostOn, lastAngle } = st); } else parked.set(pk.id, st);
+    });
+  }
+
+  function switchPuck(id) {
+    if (id === cur || !parked.has(id)) return;
+    if (watching) stopWatching();
+    if (drawMode) setDrawMode(false);
+    if (!locked) shareAim(true); // flush this puck's live aim before moving on
+    parked.set(cur, { aim, locked, boostOn, lastAngle });
+    ({ aim, locked, boostOn, lastAngle } = parked.get(id));
+    parked.delete(id);
+    cur = id;
+    drawPlanning();
+    updateControls();
+  }
+  const otherPuck = () => [...parked.keys()][0];
 
   // ---------- drawing ----------
   // My stroke is drawn locally right away and sent in small batches (~20 a second).
@@ -115,7 +152,7 @@
     clearTimeout(aimTimer);
     const send = () => {
       aimSent = Date.now();
-      socket.emit('player:aim', aim ? { angle: aim.angle, power: aim.power, boost: boostOn } : null);
+      socket.emit('player:aim', aim ? { puck: cur, angle: aim.angle, power: aim.power, boost: boostOn } : { puck: cur, clear: true });
     };
     const wait = 80 - (Date.now() - aimSent);
     if (now || wait <= 0) send();
@@ -206,7 +243,7 @@
       pitch = Pitch.createPitch({ field: s.field, teams: s.teams });
       let dragging = false;
       const aimAt = (e) => {
-        const me = state?.pucks.find((p) => p.id === state.me.id);
+        const me = state?.pucks.find((p) => p.id === cur);
         if (!me) return;
         const [x, y] = pitch.toField(e.clientX, e.clientY);
         const dx = x - me.x;
@@ -220,6 +257,12 @@
         if (state?.phase !== 'planning') return;
         e.preventDefault();
         if (watching) stopWatching(); // touching the pitch goes straight back to aiming
+        // Driving two pucks: touching the other one switches to aiming it.
+        if (!drawMode && parked.size) {
+          const [x, y] = pitch.toField(e.clientX, e.clientY);
+          const hit = state.pucks.find((p) => parked.has(p.id) && Math.hypot(p.x - x, p.y - y) < state.field.puckR * 1.2);
+          if (hit) { switchPuck(hit.id); return; }
+        }
         pitch.canvas.setPointerCapture(e.pointerId);
         dragging = drawMode ? 'draw' : 'aim';
         if (dragging === 'draw') startStroke(...pitch.toField(e.clientX, e.clientY));
@@ -257,14 +300,21 @@
       const p = pucks.find((q) => q.id === m.id);
       if (p && m.locked && m.anchor) p.anchor = true;
     }
-    const me = pucks.find((p) => p.id === s.me.id);
+    // My other puck (if I drive two): its plan in white, fainter, dashed until locked.
+    for (const [id, st] of parked) {
+      const p = pucks.find((q) => q.id === id);
+      if (!p) continue;
+      if (st.locked && st.aim?.power === 0) p.anchor = true;
+      if (st.aim?.power > 0) arrows.push({ x: p.x, y: p.y, angle: st.aim.angle, power: st.aim.power, boost: st.boostOn, color: '#fff8ec', ghost: true, dashed: !st.locked, alpha: 0.6 });
+    }
+    const me = pucks.find((p) => p.id === cur);
     if (me) me.active = !locked;
     if (me && locked && aim?.power === 0) me.anchor = true;
     if (me && aim && aim.power > 0) arrows.push({ x: me.x, y: me.y, angle: aim.angle, power: aim.power, boost: boostOn, color: '#fff8ec', mine: true, ghost: true });
     return { pucks, ball: s.ball, arrows, drawings };
   }
   function aimChanged(now = false) {
-    if (locked) { locked = false; socket.emit('player:unmove'); }
+    if (locked) { locked = false; socket.emit('player:unmove', { puck: cur }); }
     shareAim(now);
     drawPlanning();
     updateControls();
@@ -362,11 +412,19 @@
     const s = state;
     const power = $('#sc-power');
     if (!power || !s) return;
+    const sw = $('#sc-switch');
+    if (sw) {
+      const other = otherPuck();
+      sw.hidden = !other || drawMode;
+      sw.textContent = `⇄ ${other ? puckLabel(other) : ''}${other && parked.get(other).locked ? ' ✓' : ''}`;
+      sw.classList.toggle('done', Boolean(other && parked.get(other).locked));
+    }
+    const which = hasTwo() ? `${puckLabel(cur)[0].toUpperCase()}${puckLabel(cur).slice(1)}: ` : '';
     power.textContent = drawMode ? '✏️ Drawing for your team'
       : watching ? `Replaying turn ${s.lastTurn}…`
-      : !aim ? 'Drag on the pitch to aim'
+      : which + (!aim ? 'Drag on the pitch to aim'
         : aim.power === 0 ? (locked ? '⚓ Anchored in — heavier this turn' : 'Not moving')
-          : `Power ${Math.round(aim.power * 100)}%${boostOn ? ` ⚡×${s.field.boost}` : ''}`;
+          : `Power ${Math.round(aim.power * 100)}%${boostOn ? ` ⚡×${s.field.boost}` : ''}`);
     updatePowerBar();
     const replay = $('#sc-replay');
     replay.hidden = !s.lastTurn || drawMode;
@@ -380,30 +438,32 @@
     pen.classList.toggle('on', drawMode);
     $('#sc-clear').hidden = !drawMode;
     const boost = $('#sc-boost');
-    const wait = s.me.boostIn;
+    const wait = curInfo().boostIn;
     boost.disabled = wait > 0;
     boost.classList.toggle('on', boostOn);
     boost.textContent = wait > 0 ? `⚡ Boost charging · ready in ${wait} turn${wait === 1 ? '' : 's'}`
       : boostOn ? `⚡ BOOST ON — ${s.field.boost}× distance (tap to cancel)` : '⚡ Boost ready! Tap to go super far';
     const lock = $('#sc-lock');
     lock.disabled = !aim || locked;
-    lock.textContent = locked ? 'Locked in ✓' : 'Lock in move';
+    lock.textContent = locked ? 'Locked in ✓' : hasTwo() ? `Lock in ${puckLabel(cur)}` : 'Lock in move';
     const stay = $('#sc-stay');
     stay.hidden = locked;
     const others = s.players.filter((p) => p.connected && !p.ready && p.id !== s.me.id).length;
     $('#sc-wait').textContent = drawMode ? 'Your teammates see your drawing in your colour. Tap ✕ to go back to aiming.'
       : watching ? 'Arrows show where everyone aimed. Tap the pitch to go back to aiming.'
+      : locked && !allLocked() ? 'Now aim your other puck: tap it or ⇄.'
       : locked
       ? others ? `Waiting for ${others} more… (drag again to change)` : 'Here we go!'
+      : hasTwo() ? 'You control two pucks this game (both have white rings). Tap one to aim it.'
       : s.players.some((p) => p.team === s.me.team && p.id !== s.me.id)
         ? 'Teammates: solid arrow = locked in, dashed = still aiming.'
         : 'Dashed circle = where you’ll stop if nothing’s in the way.';
   }
 
   function toggleBoost() {
-    if (state?.me.boostIn > 0) return;
+    if (curInfo().boostIn > 0) return;
     boostOn = !boostOn;
-    if (locked) { locked = false; socket.emit('player:unmove'); }
+    if (locked) { locked = false; socket.emit('player:unmove', { puck: cur }); }
     if (aim) shareAim(true);
     drawPlanning();
     updateControls();
@@ -417,9 +477,16 @@
     const boost = boostOn && move.power > 0;
     if (move.power === 0) boostOn = false; // staying put never spends the boost
     // Not moving = anchored in: heavier this turn, so you're hard to knock off the ball.
-    socket.emit('player:move', { angle: move.angle, power: move.power, boost, anchor: move.power === 0 }, (res) => {
-      if (!res?.ok) { locked = false; updateControls(); }
+    const id = cur;
+    socket.emit('player:move', { puck: id, angle: move.angle, power: move.power, boost, anchor: move.power === 0 }, (res) => {
+      if (res?.ok) return;
+      if (cur === id) locked = false;
+      else if (parked.has(id)) parked.get(id).locked = false;
+      updateControls();
     });
+    // Driving two pucks: go straight on to the one that isn't locked yet.
+    const next = [...parked].find(([, st]) => !st.locked);
+    if (next) { switchPuck(next[0]); return; }
     drawPlanning();
     updateControls();
   }
@@ -461,6 +528,34 @@
   const screen = (...kids) => h('main', { class: 'screen enter' }, kids);
   const pitchScreen = (...kids) => h('main', { class: 'screen sc-phone-screen' }, kids);
 
+  // Uneven teams: the smaller side gets an extra puck. The team's captain (its top player) picks who
+  // on the team controls two pucks; everyone else just sees the pick.
+  function extraPanel(s) {
+    if (s.extraTeam !== s.me.team) return null;
+    const mine = s.extraBy === s.me.id;
+    const driver = s.players.find((p) => p.id === s.extraBy);
+    const captain = s.players.find((p) => p.id === s.extraCaptain);
+    const status = mine ? '🙌 You’ll control two pucks!'
+      : driver ? `➕ ${driver.name} will control your team’s extra puck.`
+        : '➕ Your team is short a player, so you get an extra puck. Someone controls two!';
+    if (s.extraCaptain !== s.me.id) {
+      return [
+        h('p', { class: 'center', text: status }),
+        !driver && captain && h('p', { class: 'center muted', text: `${captain.name} picks who (or it’s drawn at kickoff).` })
+      ];
+    }
+    const mates = s.players.filter((p) => p.team === s.me.team && p.connected);
+    return [
+      h('p', { class: 'center', text: status }),
+      h('p', { class: 'center muted', text: 'You’re captain: pick who controls two pucks.' }),
+      h('div', { class: 'sc-extra-picks' }, mates.map((p) => h('button', {
+        class: `btn ${p.id === s.extraBy ? '' : 'ghost'} block`,
+        text: `${p.id === s.me.id ? 'Me' : p.name}${p.id === s.extraBy ? ' ×2 ✓' : ''}`,
+        onclick: () => socket.emit('player:extra', { id: p.id === s.extraBy ? null : p.id })
+      })))
+    ];
+  }
+
   function lobbyScreen(s) {
     const team = s.teams[s.me.team];
     const other = s.teams[s.me.team === 'L' ? 'R' : 'L'];
@@ -470,6 +565,7 @@
       h('div', { class: 'big-emoji', text: '⚽' }),
       h('h2', { class: 'center' }, 'You’re on ', h('span', { style: { color: team.color }, text: team.name })),
       h('p', { class: 'center muted', text: mates.length ? `With ${mates.join(', ')}` : 'Just you so far.' }),
+      extraPanel(s),
       h('button', { class: 'btn ghost block', text: `Switch to ${other.name}`, onclick: () => socket.emit('player:team', { team: other.key }) }),
       s.me.vip
         ? h('button', {
@@ -487,7 +583,7 @@
     return pitchScreen(
       h('div', { class: 'sc-phone-line' }, 'You’re ', h('b', { style: { color: team.color }, text: team.name }), ' — attack ⬆ up the screen'),
       pitchBox(),
-      h('p', { class: 'center muted', text: 'Your puck has the white ring.' })
+      h('p', { class: 'center muted', text: s.myPucks?.length > 1 ? 'You control two pucks: both have white rings.' : 'Your puck has the white ring.' })
     );
   }
 
@@ -495,6 +591,7 @@
     return pitchScreen(
       h('div', { class: 'sc-phone-line sc-plan-line' },
         h('span', null, `Turn ${s.turn} · `, h('span', { id: 'sc-power' })),
+        h('button', { id: 'sc-switch', class: 'btn ghost sc-replay-btn sc-switch-btn', type: 'button', hidden: true, title: 'Aim your other puck', onclick: () => switchPuck(otherPuck()) }),
         h('button', { id: 'sc-replay', class: 'btn ghost sc-replay-btn', type: 'button', onclick: watchLastTurn }),
         h('button', { id: 'sc-clear', class: 'btn ghost sc-replay-btn sc-clear-btn', type: 'button', text: '🧽 Clear', hidden: true, onclick: clearDrawings }),
         h('button', { id: 'sc-pen', class: 'btn ghost sc-replay-btn sc-pen-btn', type: 'button', style: { '--me': s.me.color }, onclick: () => setDrawMode(!drawMode) })),
@@ -567,7 +664,7 @@
 
     switch (s.phase) {
       case 'lobby':
-        key = `lobby:${s.me.team}:${s.me.vip}:${s.canStart}:${s.players.map((p) => p.team + p.name).join()}`;
+        key = `lobby:${s.me.team}:${s.me.vip}:${s.canStart}:${s.extraTeam}:${s.extraBy}:${s.extraCaptain}:${s.players.map((p) => p.team + p.name + p.connected).join()}`;
         build = () => lobbyScreen(s);
         break;
       case 'kickoff':
@@ -575,9 +672,16 @@
         build = () => kickoffScreen(s);
         break;
       case 'planning':
-        if (aimTurn !== s.turn) { aimTurn = s.turn; watching = 0; drawings = []; stroke = null; unsent = []; lastAngle = s.myMove?.power > 0 ? s.myMove.angle : null; aim = s.myMove; locked = Boolean(s.myMove); boostOn = Boolean(s.myMove?.boost); }
-        if (s.myMove && !locked) { locked = true; aim = s.myMove; boostOn = Boolean(s.myMove.boost); }
-        if (s.me.boostIn > 0) boostOn = false;
+        if (aimTurn !== s.turn) { aimTurn = s.turn; watching = 0; drawings = []; stroke = null; unsent = []; resetPucks(s); }
+        // The server has a locked move this phone doesn't know about (e.g. after a reconnect).
+        for (const pk of s.myPucks || []) {
+          if (!pk.move) continue;
+          if (pk.id === cur && !locked) { locked = true; aim = pk.move; boostOn = Boolean(pk.move.boost); }
+          const st = parked.get(pk.id);
+          if (st && !st.locked) Object.assign(st, { locked: true, aim: pk.move, boostOn: Boolean(pk.move.boost) });
+        }
+        if (curInfo().boostIn > 0) boostOn = false;
+        for (const [id, st] of parked) if (myPucks().find((p) => p.id === id)?.boostIn > 0) st.boostOn = false;
         key = `plan:${s.turn}`;
         build = () => planningScreen(s);
         break;

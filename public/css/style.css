@@ -504,6 +504,15 @@ button, input, textarea { font: inherit; }
 .sc-teams.end { max-width: 44em; }
 .sc-team-col { display: flex; flex-direction: column; gap: 0.6em; }
 .sc-team-head { font-weight: 900; font-size: 1.5em; color: var(--c); text-transform: uppercase; letter-spacing: 0.05em; }
+/* uneven teams: the extra puck and the player picked to drive it */
+.slot.sc-pick { font: inherit; font-weight: 900; font-size: 1.15em; cursor: pointer; }
+.slot.sc-pick:hover { filter: brightness(1.08); }
+.slot.sc-driver { outline: 4px solid var(--accent); outline-offset: 2px; }
+.sc-extra-slot { border-color: var(--c); color: var(--ink); font-size: 1em; flex-wrap: wrap; }
+/* phone: switch between your two pucks */
+.sc-extra-picks { display: flex; flex-direction: column; gap: 0.4rem; width: 100%; }
+.sc-switch-btn { border: 2px solid var(--accent); }
+.sc-switch-btn.done { border-color: var(--good); }
 
 /* phone */
 .phone .sc-phone-screen { justify-content: flex-start; gap: 0.7rem; }

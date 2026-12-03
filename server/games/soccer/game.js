@@ -10,10 +10,10 @@
 // A goal is followed by a slow-motion replay of the build-up, and the end screen shows
 // per-player stats (distance run, hits dealt and taken, ball touches, …).
 //
-// Uneven teams: the smaller side gets one extra puck, steered by one of its players (who then
-// aims two pucks a turn). In the lobby the smaller team's captain (its top player) picks who on
-// their phone, or the TV taps a name; otherwise someone is drawn at kickoff. The extra puck's
-// stats and goals count for its driver.
+// Clones: in the lobby any player can add clones to their team, extra pucks they aim
+// themselves each turn (handy when teams are uneven). Players plus clones can't go over the
+// map's limit. A clone's stats and goals count for whoever controls it; if they drop out, a
+// teammate who's still here takes it over until they're back.
 //
 // Maps (maps.js): the TV picks the pitch in the lobby. Some have bumpers or walls, some have
 // obstacles that move while a turn plays out, and the two Mega maps take up to 12 v 12.
@@ -52,8 +52,8 @@ class Room extends BaseRoom {
 
   constructor(code, emit) {
     super(code, emit);
-    this.settings = { goals: DEFAULT_GOALS, extra: true, map: DEFAULT_MAP };
-    this.extraBy = null; // lobby pick: id of the player who'll drive the extra puck
+    this.settings = { goals: DEFAULT_GOALS, map: DEFAULT_MAP };
+    this.cloneCount = new Map(); // lobby: player id → how many clones they're bringing
     this.resetGame();
   }
 
@@ -73,7 +73,7 @@ class Room extends BaseRoom {
     this.stats = new Map();
     this.drawings = { L: [], R: [] }; // per-team sketches on the pitch: [{ id, by, color, pts: [[x, y], …] }]
     this.boostUsed = new Map(); // puck id → turn it last boosted (0 = never)
-    this.extra = null; // { id, team, owner } while the smaller team has an extra puck
+    this.clones = []; // in play: [{ id, team, by, owner, n }] — `by` added it, `owner` aims it now
   }
 
   // ---------- map ----------
@@ -84,71 +84,65 @@ class Room extends BaseRoom {
   get centreSpot() { return { x: this.map.w / 2, y: this.map.h / 2 }; }
 
   // ---------- pucks ----------
-  // A puck's id is its player's id, except the extra puck, whose id is `<owner id>+`.
+  // A puck's id is its player's id; a clone's is `<player id>+<n>` (n = 1, 2, …).
 
-  /** Ids of every puck on the pitch, in a stable order. */
+  /** Ids of every puck on the pitch, in a stable order (players, then clones). */
   get puckIds() {
     const ids = this.list.filter((p) => this.pos.has(p.id)).map((p) => p.id);
-    if (this.extra && this.pos.has(this.extra.id)) ids.push(this.extra.id);
+    for (const c of this.clones) if (this.pos.has(c.id)) ids.push(c.id);
     return ids;
   }
+
+  cloneOf(puckId) { return this.clones.find((c) => c.id === puckId) || null; }
 
   /** The player who controls a puck. */
   ownerOf(puckId) {
-    return this.players.get(this.extra?.id === puckId ? this.extra.owner : puckId) || null;
+    return this.players.get(this.cloneOf(puckId)?.owner ?? puckId) || null;
   }
 
   teamOf(puckId) {
-    return this.extra?.id === puckId ? this.extra.team : this.players.get(puckId)?.team;
+    return this.cloneOf(puckId)?.team ?? this.players.get(puckId)?.team;
   }
 
-  /** The pucks `player` aims: their own, plus the extra one if they drive it. */
+  /** The pucks `player` aims: their own, then any clones they control. */
   pucksOf(player) {
     const ids = this.pos.has(player.id) ? [player.id] : [];
-    if (this.extra?.owner === player.id && this.pos.has(this.extra.id)) ids.push(this.extra.id);
+    for (const c of this.clones) if (c.owner === player.id && this.pos.has(c.id)) ids.push(c.id);
     return ids;
   }
 
-  /** Every puck of this player's has a locked-in move. */
+  /** Ready once every puck they control has a move. */
   isReady(player) {
     const ids = this.pucksOf(player);
     return ids.length > 0 && ids.every((id) => this.moves.has(id));
   }
 
-  /** The team that gets an extra puck in the lobby as it stands now, or null if even (or turned off). */
-  get extraTeam() {
-    if (!this.settings.extra) return null;
-    const l = this.teamCount('L');
-    const r = this.teamCount('R');
-    return l === r || !l || !r ? null : l < r ? 'L' : 'R';
-  }
+  // ---------- clones (lobby) ----------
 
-  /** Who'll drive the extra puck: the lobby pick if it's still valid, else null (drawn at kickoff). */
-  get extraDriver() {
-    const team = this.extraTeam;
-    const p = team && this.players.get(this.extraBy);
-    return p && p.team === team ? p : null;
-  }
+  clonesOf(id) { return this.players.has(id) ? this.cloneCount.get(id) || 0 : 0; }
+  get totalClones() { return this.list.reduce((n, p) => n + this.clonesOf(p.id), 0); }
+  /** Players plus clones: what has to fit on the map. */
+  get puckCount() { return this.players.size + this.totalClones; }
+  /** Pucks per team as the lobby stands. */
+  teamPucks(team) { return this.list.filter((p) => p.team === team).reduce((n, p) => n + 1 + this.clonesOf(p.id), 0); }
 
-  /** The smaller team's captain: its top (first-joined, still connected) player, who picks the driver. */
-  get extraCaptain() {
-    const team = this.extraTeam;
-    return team ? this.connected.find((p) => p.team === team) || null : null;
-  }
-
-  /** Set who drives the extra puck (null = draw at kickoff). Must be on the smaller team. */
-  setExtraBy(id) {
-    if (this.phase !== 'lobby' || !this.extraTeam) return false;
-    if (id != null && this.players.get(id)?.team !== this.extraTeam) return false;
-    this.extraBy = id ?? null;
+  /** A player sets how many clones they're bringing (0 removes them). */
+  setClones(player, count) {
+    const n = Number(count);
+    if (this.phase !== 'lobby' || !player || !Number.isInteger(n) || n < 0) return false;
+    const room = this.map.maxPlayers - (this.puckCount - this.clonesOf(player.id));
+    if (n > room) return { ok: false, error: `This map fits ${this.map.maxPlayers} pucks in all.` };
+    if (n) this.cloneCount.set(player.id, n); else this.cloneCount.delete(player.id);
     this.broadcast();
     return true;
   }
 
-  /** The captain of the smaller team picks a teammate (or themselves) to control two pucks. */
-  captainPicksExtra(player, id) {
-    if (!player || player !== this.extraCaptain) return false;
-    return this.setExtraBy(id);
+  /** Too many pucks for the map (someone joined, or a smaller map): drop clones, biggest stacks first. */
+  trimClones() {
+    while (this.puckCount > this.map.maxPlayers && this.totalClones > 0) {
+      const most = this.list.reduce((a, b) => (this.clonesOf(b.id) > this.clonesOf(a.id) ? b : a));
+      this.cloneCount.set(most.id, this.clonesOf(most.id) - 1);
+    }
   }
 
   statsFor(id) {
@@ -162,13 +156,19 @@ class Room extends BaseRoom {
   }
 
   teamCount(team) { return this.list.filter((p) => p.team === team).length; }
-  smallerTeam() { return this.teamCount('L') <= this.teamCount('R') ? 'L' : 'R'; }
+  /** The team with fewer pucks (clones count), for new players. */
+  smallerTeam() {
+    const [l, r] = [this.teamPucks('L'), this.teamPucks('R')];
+    if (l !== r) return l < r ? 'L' : 'R';
+    return this.teamCount('L') <= this.teamCount('R') ? 'L' : 'R';
+  }
 
   join(name, token) {
     const res = super.join(name, token);
     if (res.player && !res.player.team) {
       res.player.team = this.smallerTeam();
       res.player.goals = 0;
+      this.trimClones(); // make room on the pitch for them
     }
     return res;
   }
@@ -190,18 +190,10 @@ class Room extends BaseRoom {
       // Can't pick a map that's too small for everyone already here.
       if (!map || this.players.size > map.maxPlayers) return false;
       this.settings.map = map.id;
+      this.trimClones();
       this.ball = this.centreSpot;
       this.broadcast();
       return true;
-    }
-    if (settings && 'extra' in settings) {
-      this.settings.extra = Boolean(settings.extra);
-      this.broadcast();
-      return true;
-    }
-    // The TV picks who drives the extra puck (null = draw someone at kickoff).
-    if (settings && 'extraBy' in settings) {
-      return this.setExtraBy(settings.extraBy);
     }
     const goals = Number(settings?.goals);
     if (!GOAL_OPTIONS.includes(goals)) return false;
@@ -225,10 +217,9 @@ class Room extends BaseRoom {
     this.clearTimer();
     this.resetGame();
     for (const p of this.list) { p.score = 0; p.goals = 0; this.statsFor(p.id); }
-    const team = this.extraTeam;
-    if (team) {
-      const owner = this.extraDriver || shuffle(this.list.filter((p) => p.team === team))[0];
-      this.extra = { id: `${owner.id}+`, team, owner: owner.id };
+    this.clones = [];
+    for (const p of this.list) {
+      for (let n = 1; n <= this.clonesOf(p.id); n++) this.clones.push({ id: `${p.id}+${n}`, team: p.team, by: p.id, owner: p.id, n });
     }
     this.placeForKickoff();
     this.phase = 'kickoff';
@@ -251,7 +242,7 @@ class Room extends BaseRoom {
     this.ball = this.centreSpot;
     for (const team of ['L', 'R']) {
       const ids = this.list.filter((p) => p.team === team).map((p) => p.id);
-      if (this.extra?.team === team) ids.push(this.extra.id);
+      for (const c of this.clones) if (c.team === team) ids.push(c.id);
       const spots = formation(ids.length, team, this.map, this.clock);
       ids.forEach((id, i) => this.pos.set(id, { ...spots[i] }));
     }
@@ -259,11 +250,10 @@ class Room extends BaseRoom {
 
   beginPlanning() {
     this.turn += 1;
-    // The extra puck's driver has dropped out: hand it to a teammate who's still here.
-    const driver = this.extra && this.players.get(this.extra.owner);
-    if (driver && !driver.connected) {
-      const next = this.connected.find((p) => p.team === this.extra.team);
-      if (next) this.extra.owner = next.id;
+    // Clones go back to whoever added them if they're here, else to a teammate who is.
+    for (const c of this.clones) {
+      const here = (id) => (this.players.get(id)?.connected ? id : null);
+      c.owner = here(c.by) ?? here(c.owner) ?? this.connected.find((p) => p.team === c.team)?.id ?? c.owner;
     }
     this.moves = new Map();
     this.aims = new Map();
@@ -425,7 +415,7 @@ class Room extends BaseRoom {
     const result = simulate(pucks, this.ball, { map: this.map, t0: this.clock });
     this.clock = result.t;
     for (const p of pucks) {
-      // The extra puck's numbers go to whoever's driving it.
+      // A clone's numbers go to whoever's controlling it.
       const st = this.statsFor(this.ownerOf(p.id)?.id ?? p.id);
       const got = result.stats[p.id];
       st.distance += got.distance;
@@ -513,7 +503,7 @@ class Room extends BaseRoom {
     switch (event) {
       case 'player:move': return this.setMove(player, payload);
       case 'player:unmove': return this.unsetMove(player, payload);
-      case 'player:extra': return this.captainPicksExtra(player, payload?.id ?? null);
+      case 'player:clones': return this.setClones(player, payload?.count);
       case 'player:aim': return this.setAim(player, payload);
       case 'player:draw': return this.addDrawing(player, payload);
       case 'player:drawclear': return this.clearDrawings(player);
@@ -548,10 +538,9 @@ class Room extends BaseRoom {
       settings: this.settings,
       goalOptions: GOAL_OPTIONS,
       canStart: this.canStart,
-      // Lobby: which team would get an extra puck, and who's driving it (null = drawn at kickoff).
-      extraTeam: this.phase === 'lobby' ? this.extraTeam : this.extra?.team ?? null,
-      extraBy: this.phase === 'lobby' ? this.extraDriver?.id ?? null : this.extra?.owner ?? null,
-      extraCaptain: this.phase === 'lobby' ? this.extraCaptain?.id ?? null : null,
+      // Lobby: pucks per team, counting clones (each player's count is on their entry).
+      teamPucks: { L: this.teamPucks('L'), R: this.teamPucks('R') },
+      maxPucks: this.map.maxPlayers,
       teams: TEAMS,
       field: { ...mapView(this.map), puckR: PUCK_R, ballR: BALL_R, maxTravel: MAX_TRAVEL, boost: BOOST },
       maps: this.phase === 'lobby' ? mapList() : undefined,
@@ -567,15 +556,17 @@ class Room extends BaseRoom {
           goals: full.goals || 0,
           ready: this.phase === 'planning' && this.isReady(full),
           boostIn: this.boostIn(full.id),
+          clones: this.phase === 'lobby' ? this.clonesOf(full.id) : this.clones.filter((c) => c.owner === full.id).length,
           stats: showStats ? this.statsView(p.id) : undefined
         };
       }),
       pucks: onPitch
         ? this.puckIds.map((id) => {
           const puck = { id, team: this.teamOf(id), ...this.pos.get(id), ready: this.phase === 'planning' && this.moves.has(id) };
-          if (id === this.extra?.id) {
-            puck.owner = this.extra.owner;
-            puck.extra = true;
+          const clone = this.cloneOf(id);
+          if (clone) {
+            puck.owner = clone.owner;
+            puck.clone = clone.n;
             puck.boostIn = this.boostIn(id);
           }
           return puck;
@@ -616,10 +607,10 @@ class Room extends BaseRoom {
       stats: this.phase === 'end' ? this.statsView(p.id) : undefined
     };
     v.myMove = this.phase === 'planning' ? this.moves.get(p.id) || null : null;
-    // Every puck this phone aims (two if they drive the extra one), with its boost and locked move.
+    // Every puck this phone aims (their own, then clones), with its boost and locked move.
     v.myPucks = this.pucksOf(p).map((id) => ({
       id,
-      extra: id !== p.id,
+      clone: this.cloneOf(id)?.n ?? 0,
       boostIn: this.boostIn(id),
       move: this.phase === 'planning' ? this.moves.get(id) || null : null
     }));

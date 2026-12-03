@@ -488,7 +488,7 @@
     };
   }
 
-  /** Puck display list from a state message. The extra puck (uneven teams) is labelled after its driver, with a 2. */
+  /** Puck display list from a state message. A clone is labelled after whoever controls it, numbered from 2 (A2, A3, …). */
   function puckScene(s, meId) {
     const byId = new Map(s.players.map((p) => [p.id, p]));
     return s.pucks.map((pk) => {
@@ -496,12 +496,12 @@
       const name = p?.name ?? '?';
       return {
         ...pk,
-        name: pk.extra ? `${name} ²` : name,
-        initials: pk.extra ? `${name.slice(0, 1)}2` : name.slice(0, 2),
+        name: pk.clone ? `${name} #${pk.clone + 1}` : name,
+        initials: pk.clone ? `${name.slice(0, 1)}${pk.clone + 1}` : name.slice(0, 2),
         me: meId != null && (pk.id === meId || pk.owner === meId),
         off: p ? !p.connected : true,
         ready: Boolean(pk.ready ?? p?.ready),
-        boostReady: s.phase === 'planning' && (pk.extra ? pk.boostIn : p?.boostIn) === 0
+        boostReady: s.phase === 'planning' && (pk.clone ? pk.boostIn : p?.boostIn) === 0
       };
     });
   }

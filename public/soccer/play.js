@@ -20,15 +20,15 @@
   let joinError = '';
   let joining = false;
   let pitch = null;
-  // aim / locked / boostOn / lastAngle are for the puck being aimed right now (`cur`). With uneven
-  // teams one player drives two pucks: the other one's state waits in `parked` until switched to.
+  // aim / locked / boostOn / lastAngle are for the puck being aimed right now (`cur`). A player
+  // with clones aims several pucks: the others' state waits in `parked` until switched to.
   let aim = null; // { angle, power } being set on this phone
   let aimTurn = -1;
   let locked = false;
   let boostOn = false; // ⚡ armed for this turn's move
   let lastAngle = null; // direction of my last real aim, kept when the power bar takes power to 0
   let cur = null; // id of the puck I'm aiming
-  const parked = new Map(); // my other puck: id → { aim, locked, boostOn, lastAngle }
+  const parked = new Map(); // my other pucks: id → { aim, locked, boostOn, lastAngle }
   let watching = 0; // non-zero while replaying the last turn on this phone (a token, so stale callbacks are ignored)
   let drawMode = false; // ✏️ on: dragging the pitch draws for teammates instead of aiming
   let drawings = []; // my team's sketches: [{ id, color, pts: [[x, y], …] }] in field units
@@ -64,13 +64,14 @@
     });
   }
 
-  // ---------- my pucks (two when I drive the extra one) ----------
+  // ---------- my pucks (more than one with clones) ----------
 
   const myPucks = () => state?.myPucks ?? [];
-  const hasTwo = () => myPucks().length > 1;
+  const hasMany = () => myPucks().length > 1;
   const curInfo = () => myPucks().find((p) => p.id === cur) || { id: cur, boostIn: state?.me.boostIn ?? 0 };
   const allLocked = () => locked && [...parked.values()].every((p) => p.locked);
-  const puckLabel = (id) => (myPucks().find((p) => p.id === id)?.extra ? 'puck 2' : 'puck 1');
+  // Your own puck is 1; clones are 2, 3, … (matching the A2, A3 labels on the pitch).
+  const puckLabel = (id) => `puck ${(myPucks().find((p) => p.id === id)?.clone ?? 0) + 1}`;
 
   /** Fresh per-puck state for a new turn (or a reconnect mid-turn), from what the server has locked. */
   function resetPucks(s) {
@@ -95,7 +96,13 @@
     drawPlanning();
     updateControls();
   }
-  const otherPuck = () => [...parked.keys()][0];
+  /** The puck ⇄ goes to: the next one after this in order, preferring one not locked yet. */
+  function nextPuck() {
+    const order = myPucks().map((p) => p.id).filter((id) => id === cur || parked.has(id));
+    const i = order.indexOf(cur);
+    const after = [...order.slice(i + 1), ...order.slice(0, i)];
+    return after.find((id) => !parked.get(id)?.locked) ?? after[0];
+  }
 
   // ---------- drawing ----------
   // My stroke is drawn locally right away and sent in small batches (~20 a second).
@@ -414,12 +421,12 @@
     if (!power || !s) return;
     const sw = $('#sc-switch');
     if (sw) {
-      const other = otherPuck();
+      const other = nextPuck();
       sw.hidden = !other || drawMode;
       sw.textContent = `⇄ ${other ? puckLabel(other) : ''}${other && parked.get(other).locked ? ' ✓' : ''}`;
       sw.classList.toggle('done', Boolean(other && parked.get(other).locked));
     }
-    const which = hasTwo() ? `${puckLabel(cur)[0].toUpperCase()}${puckLabel(cur).slice(1)}: ` : '';
+    const which = hasMany() ? `${puckLabel(cur)[0].toUpperCase()}${puckLabel(cur).slice(1)}: ` : '';
     power.textContent = drawMode ? '✏️ Drawing for your team'
       : watching ? `Replaying turn ${s.lastTurn}…`
       : which + (!aim ? 'Drag on the pitch to aim'
@@ -445,16 +452,16 @@
       : boostOn ? `⚡ BOOST ON — ${s.field.boost}× distance (tap to cancel)` : '⚡ Boost ready! Tap to go super far';
     const lock = $('#sc-lock');
     lock.disabled = !aim || locked;
-    lock.textContent = locked ? 'Locked in ✓' : hasTwo() ? `Lock in ${puckLabel(cur)}` : 'Lock in move';
+    lock.textContent = locked ? 'Locked in ✓' : hasMany() ? `Lock in ${puckLabel(cur)}` : 'Lock in move';
     const stay = $('#sc-stay');
     stay.hidden = locked;
     const others = s.players.filter((p) => p.connected && !p.ready && p.id !== s.me.id).length;
     $('#sc-wait').textContent = drawMode ? 'Your teammates see your drawing in your colour. Tap ✕ to go back to aiming.'
       : watching ? 'Arrows show where everyone aimed. Tap the pitch to go back to aiming.'
-      : locked && !allLocked() ? 'Now aim your other puck: tap it or ⇄.'
+      : locked && !allLocked() ? 'Now aim your next puck: tap it or ⇄.'
       : locked
       ? others ? `Waiting for ${others} more… (drag again to change)` : 'Here we go!'
-      : hasTwo() ? 'You control two pucks this game (both have white rings). Tap one to aim it.'
+      : hasMany() ? `You control ${myPucks().length} pucks (all with white rings). Tap one to aim it.`
       : s.players.some((p) => p.team === s.me.team && p.id !== s.me.id)
         ? 'Teammates: solid arrow = locked in, dashed = still aiming.'
         : 'Dashed circle = where you’ll stop if nothing’s in the way.';
@@ -484,9 +491,9 @@
       else if (parked.has(id)) parked.get(id).locked = false;
       updateControls();
     });
-    // Driving two pucks: go straight on to the one that isn't locked yet.
-    const next = [...parked].find(([, st]) => !st.locked);
-    if (next) { switchPuck(next[0]); return; }
+    // Aiming several pucks: go straight on to the next one that isn't locked yet.
+    const next = nextPuck();
+    if (next && !parked.get(next)?.locked) { switchPuck(next); return; }
     drawPlanning();
     updateControls();
   }
@@ -528,32 +535,22 @@
   const screen = (...kids) => h('main', { class: 'screen enter' }, kids);
   const pitchScreen = (...kids) => h('main', { class: 'screen sc-phone-screen' }, kids);
 
-  // Uneven teams: the smaller side gets an extra puck. The team's captain (its top player) picks who
-  // on the team controls two pucks; everyone else just sees the pick.
-  function extraPanel(s) {
-    if (s.extraTeam !== s.me.team) return null;
-    const mine = s.extraBy === s.me.id;
-    const driver = s.players.find((p) => p.id === s.extraBy);
-    const captain = s.players.find((p) => p.id === s.extraCaptain);
-    const status = mine ? '🙌 You’ll control two pucks!'
-      : driver ? `➕ ${driver.name} will control your team’s extra puck.`
-        : '➕ Your team is short a player, so you get an extra puck. Someone controls two!';
-    if (s.extraCaptain !== s.me.id) {
-      return [
-        h('p', { class: 'center', text: status }),
-        !driver && captain && h('p', { class: 'center muted', text: `${captain.name} picks who (or it’s drawn at kickoff).` })
-      ];
-    }
-    const mates = s.players.filter((p) => p.team === s.me.team && p.connected);
-    return [
-      h('p', { class: 'center', text: status }),
-      h('p', { class: 'center muted', text: 'You’re captain: pick who controls two pucks.' }),
-      h('div', { class: 'sc-extra-picks' }, mates.map((p) => h('button', {
-        class: `btn ${p.id === s.extraBy ? '' : 'ghost'} block`,
-        text: `${p.id === s.me.id ? 'Me' : p.name}${p.id === s.extraBy ? ' ×2 ✓' : ''}`,
-        onclick: () => socket.emit('player:extra', { id: p.id === s.extraBy ? null : p.id })
-      })))
-    ];
+  // Clones: extra pucks on my team that I aim myself. Shows how the teams stack up so people can
+  // even them out.
+  function clonePanel(s) {
+    const mine = s.players.find((p) => p.id === s.me.id)?.clones ?? 0;
+    const full = s.teamPucks.L + s.teamPucks.R >= s.maxPucks;
+    const set = (n) => socket.emit('player:clones', { count: n });
+    return h('div', { class: 'sc-clones' },
+      h('p', { class: 'center' },
+        h('b', { style: { color: s.teams.L.color }, text: `${s.teams.L.name} ${s.teamPucks.L}` }), ' pucks vs ',
+        h('b', { style: { color: s.teams.R.color }, text: `${s.teamPucks.R} ${s.teams.R.name}` })),
+      h('div', { class: 'sc-clone-row' },
+        h('button', { class: 'btn ghost sc-clone-btn', text: '−', 'aria-label': 'Remove a clone', disabled: mine === 0, onclick: () => set(mine - 1) }),
+        h('div', { class: 'sc-clone-count' }, h('b', { text: `👯 ${mine}` }), h('small', { text: mine === 1 ? ' clone' : ' clones' })),
+        h('button', { class: 'btn ghost sc-clone-btn', text: '+', 'aria-label': 'Add a clone', disabled: full, onclick: () => set(mine + 1) })),
+      h('p', { class: 'center muted', text: mine ? `You’ll aim ${mine + 1} pucks each turn.`
+        : full ? 'The pitch is full.' : 'Add clones to your team: extra pucks you aim yourself.' }));
   }
 
   // Which pitch the TV has picked.
@@ -572,7 +569,7 @@
       h('h2', { class: 'center' }, 'You’re on ', h('span', { style: { color: team.color }, text: team.name })),
       h('p', { class: 'center muted', text: mates.length ? `With ${mates.join(', ')}` : 'Just you so far.' }),
       mapLine(s),
-      extraPanel(s),
+      clonePanel(s),
       h('button', { class: 'btn ghost block', text: `Switch to ${other.name}`, onclick: () => socket.emit('player:team', { team: other.key }) }),
       s.me.vip
         ? h('button', {
@@ -590,7 +587,7 @@
     return pitchScreen(
       h('div', { class: 'sc-phone-line' }, 'You’re ', h('b', { style: { color: team.color }, text: team.name }), ' — attack ⬆ up the screen'),
       pitchBox(),
-      h('p', { class: 'center muted', text: s.myPucks?.length > 1 ? 'You control two pucks: both have white rings.' : 'Your puck has the white ring.' })
+      h('p', { class: 'center muted', text: s.myPucks?.length > 1 ? `You control ${s.myPucks.length} pucks: they all have white rings.` : 'Your puck has the white ring.' })
     );
   }
 
@@ -598,7 +595,7 @@
     return pitchScreen(
       h('div', { class: 'sc-phone-line sc-plan-line' },
         h('span', null, `Turn ${s.turn} · `, h('span', { id: 'sc-power' })),
-        h('button', { id: 'sc-switch', class: 'btn ghost sc-replay-btn sc-switch-btn', type: 'button', hidden: true, title: 'Aim your other puck', onclick: () => switchPuck(otherPuck()) }),
+        h('button', { id: 'sc-switch', class: 'btn ghost sc-replay-btn sc-switch-btn', type: 'button', hidden: true, title: 'Aim your next puck', onclick: () => switchPuck(nextPuck()) }),
         h('button', { id: 'sc-replay', class: 'btn ghost sc-replay-btn', type: 'button', onclick: watchLastTurn }),
         h('button', { id: 'sc-clear', class: 'btn ghost sc-replay-btn sc-clear-btn', type: 'button', text: '🧽 Clear', hidden: true, onclick: clearDrawings }),
         h('button', { id: 'sc-pen', class: 'btn ghost sc-replay-btn sc-pen-btn', type: 'button', style: { '--me': s.me.color }, onclick: () => setDrawMode(!drawMode) })),
@@ -671,7 +668,7 @@
 
     switch (s.phase) {
       case 'lobby':
-        key = `lobby:${s.me.team}:${s.me.vip}:${s.canStart}:${s.extraTeam}:${s.extraBy}:${s.extraCaptain}:${s.settings.map}:${s.players.map((p) => p.team + p.name + p.connected).join()}`;
+        key = `lobby:${s.me.team}:${s.me.vip}:${s.canStart}:${s.maxPucks}:${s.settings.map}:${s.players.map((p) => p.team + p.name + p.connected + p.clones).join()}`;
         build = () => lobbyScreen(s);
         break;
       case 'kickoff':

@@ -97,7 +97,6 @@ test('teammates see each other’s live aim before locking in; opponents never d
   rooms.push(room);
   const [a, b, c] = ['a', 'b', 'c'].map((n) => { const { player } = room.join(n); room.attach(player, `sock-${n}`); return player; });
   // a, c are L; b is R
-  room.updateSettings({ extra: false }); // plain 2 v 1, no extra puck
   startPlanning(room);
   assert.equal(room.setAim(a, { angle: 1, power: 0.4 }), true);
   assert.deepEqual(sent.map((m) => m.socketId), ['sock-c'], 'only the teammate is told');
@@ -242,97 +241,106 @@ test('lobby: players are balanced across teams, can switch, and both teams need 
   room.destroy();
 });
 
-test('uneven teams: the smaller side gets an extra puck, driven by whoever its captain picks', () => {
-  const { room, players } = setup(['a', 'b', 'c', 'd', 'e']);
-  const [a, b, c, d, e] = players; // a, c, e are L; b, d are R
-  assert.equal(room.hostView().extraTeam, 'R');
-  assert.equal(room.hostView().extraBy, null, 'nobody picked yet');
-  assert.equal(room.playerView(d).extraCaptain, b.id, 'the top player on the smaller team is captain');
-  assert.equal(room.handleAction('player:extra', a, { id: a.id }), false, 'the bigger team can’t pick');
-  assert.equal(room.handleAction('player:extra', d, { id: d.id }), false, 'only the captain picks');
-  assert.equal(room.handleAction('player:extra', b, { id: a.id }), false, 'must be on the smaller team');
-  assert.ok(room.handleAction('player:extra', b, { id: d.id }));
-  assert.equal(room.playerView(b).extraBy, d.id);
-  assert.ok(room.handleAction('player:extra', b, { id: null }), 'captain can undo the pick');
-  assert.equal(room.hostView().extraBy, null);
-  assert.ok(room.updateSettings({ extraBy: d.id }), 'the TV can pick too');
-  assert.ok(room.handleAction('player:extra', b, { id: b.id }), 'captain can pick themselves');
-  assert.equal(room.hostView().extraBy, b.id);
+test('clones: any player adds clones to their team and aims them all', () => {
+  const { room, players } = setup(['a', 'b', 'c']);
+  const [a, b, c] = players; // a, c are L; b is R
+  assert.deepEqual(room.hostView().teamPucks, { L: 2, R: 1 });
+  assert.ok(room.handleAction('player:clones', b, { count: 2 }));
+  assert.ok(room.handleAction('player:clones', a, { count: 1 }), 'the bigger team can add clones too');
+  assert.deepEqual(room.hostView().teamPucks, { L: 3, R: 3 });
+  assert.equal(room.playerView(c).players.find((p) => p.id === b.id).clones, 2);
+  assert.equal(room.handleAction('player:clones', b, { count: -1 }), false);
+  assert.equal(room.handleAction('player:clones', b, { count: 1.5 }), false);
   startPlanning(room);
+  assert.equal(room.handleAction('player:clones', b, { count: 3 }), false, 'only in the lobby');
 
   const v = room.hostView();
   assert.equal(v.pucks.length, 6);
-  const extra = v.pucks.find((p) => p.extra);
-  assert.deepEqual({ team: extra.team, owner: extra.owner }, { team: 'R', owner: b.id });
-  assert.deepEqual(room.playerView(b).myPucks.map((p) => p.extra), [false, true]);
-  assert.equal(room.playerView(d).myPucks.length, 1);
-  assert.equal(room.setMove(d, { puck: extra.id, angle: 0, power: 0.5 }).ok, false, 'only the driver aims it');
+  const bClones = v.pucks.filter((p) => p.owner === b.id);
+  assert.deepEqual(bClones.map((p) => [p.team, p.clone]), [['R', 1], ['R', 2]]);
+  assert.deepEqual(room.playerView(b).myPucks.map((p) => p.clone), [0, 1, 2]);
+  assert.equal(room.playerView(c).myPucks.length, 1);
+  assert.equal(room.setMove(c, { puck: bClones[0].id, angle: 0, power: 0.5 }).ok, false, 'only the owner aims a clone');
 
-  // Teammates see the extra puck's plan like anyone else's; the driver isn't ready until both are in.
-  for (const p of [a, c, d, e]) room.setMove(p, { angle: 0, power: 0 });
+  // Teammates see clones' plans; the owner isn't ready until every puck is in.
+  room.setMove(a, { angle: 0, power: 0 });
+  room.setMove(a, { puck: `${a.id}+1`, angle: 0, power: 0 });
+  room.setMove(c, { angle: 0, power: 0 });
   assert.ok(room.setMove(b, { angle: Math.PI, power: 0.4 }).ok);
+  assert.ok(room.setMove(b, { puck: bClones[0].id, angle: Math.PI, power: 0.3 }).ok);
   assert.equal(room.hostView().players.find((p) => p.id === b.id).ready, false);
   assert.equal(room.phase, 'planning');
-  assert.ok(room.setAim(b, { puck: extra.id, angle: 1, power: 0.3 }));
-  assert.deepEqual(room.playerView(d).teamMoves.map((m) => m.id).sort(), [b.id, extra.id].sort());
-  assert.ok(room.setMove(b, { puck: extra.id, angle: Math.PI, power: 0.6 }).ok);
+  assert.ok(room.setMove(b, { puck: bClones[1].id, angle: Math.PI, power: 0.6 }).ok);
   assert.equal(room.phase, 'playing');
   assert.equal(room.hostView().replay.ids.length, 6);
 
-  // Stats from the extra puck go to its driver.
+  // Clones' stats go to their owner.
   const ran = room.replayResult.stats;
-  assert.ok(ran[extra.id].distance > 0);
-  assert.equal(room.statsFor(b.id).distance, ran[b.id].distance + ran[extra.id].distance, 'both pucks’ running counted');
+  assert.equal(room.statsFor(b.id).distance, ran[b.id].distance + ran[bClones[0].id].distance + ran[bClones[1].id].distance);
   room.clearTimer();
   room.afterReplay();
-  assert.ok(!room.stats.has(extra.id));
-
-  // If the driver drops out, a teammate takes over the extra puck next turn.
-  room.detach(b, 'sock-b');
-  for (const p of [a, c, d, e]) room.setMove(p, { angle: 0, power: 0 });
-  room.clearTimer();
-  room.afterReplay();
-  assert.equal(room.hostView().pucks.find((p) => p.extra).owner, d.id);
-  assert.equal(room.playerView(d).myPucks.length, 2);
+  assert.ok(!room.stats.has(bClones[0].id));
   room.destroy();
 });
 
-test('uneven teams: someone is drawn if nobody volunteers; even teams or the setting off mean no extra', () => {
-  const { room, players } = setup(['a', 'b', 'c']);
+test('clones: a teammate takes over while the owner is away, and they come back to them', () => {
+  const { room, players } = setup(['a', 'b', 'c', 'd']);
+  const [a, b, c, d] = players; // a, c are L; b, d are R
+  room.handleAction('player:clones', b, { count: 1 });
   startPlanning(room);
-  const extra = room.hostView().pucks.find((p) => p.extra);
-  assert.equal(extra.owner, players[1].id, 'the only player on the smaller team');
-
-  const even = setup(['a', 'b', 'c', 'd']).room;
-  assert.equal(even.hostView().extraTeam, null);
-  startPlanning(even);
-  assert.ok(!even.hostView().pucks.some((p) => p.extra));
-
-  const off = setup(['a', 'b', 'c']).room;
-  assert.ok(off.updateSettings({ extra: false }));
-  assert.equal(off.hostView().extraTeam, null);
-  startPlanning(off);
-  assert.equal(off.hostView().pucks.length, 3);
+  const clone = `${b.id}+1`;
+  room.detach(b, 'sock-b');
+  for (const p of [a, c, d]) room.setMove(p, { angle: 0, power: 0 });
+  room.clearTimer();
+  room.afterReplay();
+  assert.equal(room.hostView().pucks.find((p) => p.id === clone).owner, d.id);
+  assert.deepEqual(room.playerView(d).myPucks.map((p) => p.id), [d.id, clone]);
+  room.attach(b, 'sock-b2');
+  for (const p of [a, c, d]) for (const id of room.pucksOf(p)) room.setMove(p, { puck: id, angle: 0, power: 0 });
+  room.setMove(b, { angle: 0, power: 0 });
+  room.clearTimer();
+  room.afterReplay();
+  assert.equal(room.hostView().pucks.find((p) => p.id === clone).owner, b.id, 'back to whoever added it');
+  room.destroy();
 });
 
-test('uneven teams: a goal by the extra puck counts for its driver', () => {
-  const { room, players } = setup(['a', 'b', 'c']);
-  const [a, b, c] = players;
+test('clones: a goal by a clone counts for its owner', () => {
+  const { room, players } = setup(['a', 'b']);
+  const [a, b] = players;
+  room.handleAction('player:clones', b, { count: 1 });
   startPlanning(room);
-  const extra = room.hostView().pucks.find((p) => p.extra);
-  room.pos.set(extra.id, { x: 240, y: 300 });
+  const clone = `${b.id}+1`;
+  room.pos.set(clone, { x: 240, y: 300 });
   room.pos.set(b.id, { x: 900, y: 100 });
   room.ball = { x: 180, y: 300 };
   room.setMove(a, { angle: 0, power: 0 });
-  room.setMove(c, { angle: 0, power: 0 });
   room.setMove(b, { angle: 0, power: 0 });
-  room.setMove(b, { puck: extra.id, angle: Math.PI, power: 1 });
+  room.setMove(b, { puck: clone, angle: Math.PI, power: 1 });
   assert.equal(room.phase, 'playing');
   room.clearTimer();
   room.afterReplay();
   assert.equal(room.phase, 'goal');
   assert.equal(room.lastGoal.scorerId, b.id);
   assert.equal(b.goals, 1);
+  room.destroy();
+});
+
+test('clones: players plus clones fit the map; joining or a smaller map trims clones', () => {
+  const { room, players } = setup(['a', 'b']);
+  const [a, b] = players;
+  const tooMany = room.handleAction('player:clones', a, { count: 11 });
+  assert.equal(tooMany.ok, false, '2 players + 11 clones is over 12');
+  assert.ok(room.handleAction('player:clones', a, { count: 6 }));
+  assert.ok(room.handleAction('player:clones', b, { count: 4 }));
+  assert.equal(room.hostView().teamPucks.L + room.hostView().teamPucks.R, 12);
+  assert.equal(room.handleAction('player:clones', b, { count: 5 }).ok, false, 'full');
+  const { player: c } = room.join('c');
+  assert.deepEqual([room.clonesOf(a.id), room.clonesOf(b.id)], [5, 4], 'the biggest stack gives one up');
+  assert.equal(c.team, b.team, 'new players join the side with fewer pucks');
+  assert.ok(room.updateSettings({ map: 'mega' }));
+  assert.ok(room.handleAction('player:clones', a, { count: 15 }));
+  assert.ok(room.updateSettings({ map: 'classic' }));
+  assert.equal(room.puckCount, 12);
   room.destroy();
 });
 
@@ -463,15 +471,6 @@ test('sockets: full game over the wire with the timers running', async () => {
   for (const s of [host, stray, ...phones]) s.close();
   io.close();
   server.close();
-});
-
-test('uneven teams: if the captain drops out, the next player on the team becomes captain', () => {
-  const { room, players } = setup(['a', 'b', 'c', 'd', 'e']);
-  const [, b, , d] = players; // b, d are R
-  room.detach(b, 'sock-b');
-  assert.equal(room.hostView().extraCaptain, d.id);
-  assert.ok(room.handleAction('player:extra', d, { id: d.id }));
-  room.destroy();
 });
 
 test('maps: kickoff spots are clear of obstacles, movers and each other on every map', () => {

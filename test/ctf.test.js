@@ -10,23 +10,28 @@ const { Room } = require('../server/games/ctf/game');
 const F = require('../public/ctf/field');
 
 /** A path from (x, y) through the given points (already in field units). */
-const path = (from, ...pts) => F.sanitizePath([[from.x, from.y], ...pts], from);
+const path = (from, ...pts) => F.sanitizePath([[from.x, from.y], ...pts], from, from.team);
 const noFlags = () => ({ L: { carrier: null }, R: { carrier: null } });
 /** Run a room's pending timer now (and cancel the real one, so it can't fire again later). */
 const fireTimer = (room) => { const t = room.timer; const fn = t._onTimeout; clearTimeout(t); fn.call(t); };
 
 test('field: split down the middle; flags at the back of each half, centred; jails on the side line', () => {
-  assert.ok(F.W / F.H > 0.85 && F.W / F.H < 1, 'about 2 × (9:19.5)');
+  assert.equal(F.H, 1290, 'the long side (scrolled across on phones) is 1.5 × the original 860');
   assert.equal(F.MID, F.W / 2);
   for (const t of F.TEAMS) {
     assert.equal(F.sideOf(F.FLAG_HOME[t].x), t);
     assert.equal(F.FLAG_HOME[t].y, F.H / 2, 'flag centred along the half');
     assert.ok(Math.abs(F.FLAG_HOME[t].x - F.MID) > F.MID * 0.8, 'flag near the back line');
-    assert.equal(F.sideOf(F.JAILS[t].x + F.JAIL / 2), t, 'jail on its own half');
-    assert.equal(F.JAILS[t].y, 0, 'jail against the side line');
+    assert.equal(F.JAILS[t].length, 2, 'two jails per team');
+    for (const [i, j] of F.JAILS[t].entries()) {
+      assert.equal(F.sideOf(j.x + j.w / 2), t, 'jail on its own half');
+      assert.equal(j.w, j.h, 'jail is square');
+      for (let k = 0; k < 6; k++) assert.ok(F.circleTouchesRect(F.jailSpot(t, k, i), 1, j), 'prisoners sit inside');
+    }
+    assert.deepEqual(F.JAILS[t].map((j) => j.y), [0, F.H - F.JAIL], 'one against each side line');
     for (const spot of F.spawnSpots(t, 6)) {
       assert.equal(F.sideOf(spot.x), t);
-      assert.ok(!F.circleTouchesRect(spot, F.R, F.JAILS[t]), 'nobody starts in a jail');
+      assert.ok(F.JAILS[t].every((j) => !F.circleTouchesRect(spot, F.R * 2, j)), 'nobody starts in or next to a jail');
       assert.ok(Math.hypot(spot.x - F.FLAG_HOME[t].x, spot.y - F.FLAG_HOME[t].y) > F.R * 4, 'nor on the flag');
     }
   }
@@ -67,7 +72,7 @@ test('tags: only in the other half, by an opponent standing in their own half', 
   assert.deepEqual([tag.who, tag.by], ['r', 'b']);
   const out = r.players.find((p) => p.id === 'r');
   assert.ok(out.jailed);
-  assert.ok(F.circleTouchesRect(out, 1, F.JAILS.R), 'sent to Blue’s jail');
+  assert.ok(F.JAILS.R.some((j) => F.circleTouchesRect(out, 1, j)), 'sent to one of Blue’s jails');
   assert.ok(!r.players.find((p) => p.id === 'b').jailed);
 
   // On your own half you're safe, even touching an opponent.
@@ -80,8 +85,36 @@ test('tags: only in the other half, by an opponent standing in their own half', 
   assert.ok(!r2.players.find((p) => p.id === 'r').jailed, 'Red is safe on its own half');
 });
 
+test('jail: tagged players go to the jail with fewer prisoners (the nearer one on a tie)', () => {
+  const tagAt = (y, prisoners) => {
+    const red = { id: 'r', team: 'L', x: F.MID - 40, y };
+    red.path = path(red, [F.MID + 100, y]);
+    const blue = { id: 'b', team: 'R', x: F.MID + 60, y, path: null };
+    const jailed = prisoners.map((i, k) => ({ id: `p${k}`, team: 'L', ...F.jailSpot('R', k, i), jailed: true }));
+    const r = F.simulate([red, blue, ...jailed], noFlags());
+    const out = r.players.find((p) => p.id === 'r');
+    assert.ok(out.jailed);
+    return F.JAILS.R.findIndex((j) => F.circleTouchesRect(out, 1, j));
+  };
+  assert.equal(tagAt(200, []), 0, 'empty jails: the nearer one (top)');
+  assert.equal(tagAt(F.H - 200, []), 1, 'empty jails: the nearer one (bottom)');
+  assert.equal(tagAt(200, [0]), 1, 'the top one has a prisoner: go to the bottom one, even though it’s farther');
+  assert.equal(tagAt(F.H - 200, [1, 1, 0]), 0);
+});
+
+test('jail: a teammate touching one jail frees only the prisoners in that jail', () => {
+  const top = F.JAILS.R[0];
+  const inTop = { id: 'p', team: 'L', ...F.jailSpot('R', 0, 0), jailed: true };
+  const inBottom = { id: 'q', team: 'L', ...F.jailSpot('R', 0, 1), jailed: true };
+  const rescuer = { id: 'x', team: 'L', x: top.x - 120, y: top.y + top.h / 2 };
+  rescuer.path = path(rescuer, [top.x + 10, top.y + top.h / 2]);
+  const r = F.simulate([inTop, inBottom, rescuer], noFlags());
+  assert.deepEqual(r.events.find((e) => e.type === 'rescue').freed, ['p']);
+  assert.ok(r.players.find((p) => p.id === 'q').jailed, 'the other jail is untouched');
+});
+
 test('jail: a teammate touching the jail frees everyone in it; they respawn on their side', () => {
-  const jail = F.JAILS.R;
+  const jail = F.JAILS.R[0];
   const prisoner = { id: 'p', team: 'L', ...F.jailSpot('R', 0), jailed: true };
   const prisoner2 = { id: 'q', team: 'L', ...F.jailSpot('R', 1), jailed: true, path: [{ x: 1, y: 1 }, { x: 2, y: 2 }] };
   const rescuer = { id: 'x', team: 'L', x: jail.x - 120, y: jail.y + jail.h / 2 };
@@ -152,6 +185,26 @@ test('safe zones: a rectangle around each flag where nobody can be tagged', () =
   const outside = { id: 'r', team: 'L', x: z.x - 90, y: F.H / 2 + 20 };
   outside.path = path(outside, [z.x - 30, F.H / 2 + 20]);
   assert.equal(F.simulate([outside, guard], noFlags()).events.filter((e) => e.type === 'tag').length, 1);
+});
+
+test('safe zones: only the other team can go into a team’s safe zone', () => {
+  const z = F.SAFE.L;
+  // A Red defender tries to walk into Red's own zone: the path stops at the edge.
+  const red = { id: 'r', team: 'L', x: z.x + z.w + 60, y: F.H / 2, path: null };
+  const p = path(red, [z.x + 20, F.H / 2]);
+  assert.ok(p.blocked);
+  assert.ok(!F.inRect(p.at(-1), z), 'ends outside the zone');
+  assert.ok(p.at(-1).x > z.x + z.w - 1 && p.at(-1).x < z.x + z.w + 4, 'right at the edge');
+  // Even a path that skips the drawing check can't get in during the turn.
+  red.path = [{ x: red.x, y: red.y }, { x: z.x + 20, y: F.H / 2 }];
+  const r = F.simulate([red], noFlags());
+  assert.ok(!F.inRect(r.players[0], z));
+  // Blue can walk right in.
+  const blue = { id: 'b', team: 'R', x: z.x + z.w + 60, y: F.H / 2 + 40 };
+  const bp = path(blue, [z.x + 40, F.H / 2 + 40]);
+  assert.ok(!bp.blocked);
+  blue.path = bp;
+  assert.ok(F.inRect(F.simulate([blue], noFlags()).players[0], z));
 });
 
 test('arms: a defender who stays put can reach out and tag, only on their own half', () => {

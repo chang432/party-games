@@ -67,6 +67,7 @@ window.CtfPlanner = (() => {
       const me = getMe();
       if (!me) return;
       const at = field.toField(e.clientX, e.clientY);
+      let warn = null;
       if (e.type === 'pointerdown') {
         if (mode === 'move' && Math.hypot(at.x - me.x, at.y - me.y) > F.START_SLOP) {
           onWarn?.('Start drawing on the circle with the white ring.');
@@ -86,10 +87,12 @@ window.CtfPlanner = (() => {
         }
       } else {
         if (e.type !== 'pointerup' && e.type !== 'pointercancel') raw.push([at.x, at.y]);
-        const pts = F.sanitizePath(raw, me);
+        const pts = F.sanitizePath(raw, me, me.team);
         draft = pts ? pts.map((p) => [p.x, p.y]) : null;
+        warn = pts?.blocked ? 'Only the other team can go into your safe zone.' : null;
       }
       onChange?.();
+      if (warn) onWarn?.(warn); // after onChange, which redraws the controls
       e.preventDefault();
     }
     for (const ev of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) field.canvas.addEventListener(ev, pointer);

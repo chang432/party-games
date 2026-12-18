@@ -58,7 +58,7 @@
       const arm = payload.arm ? F.sanitizeArm(payload.arm, p) : null;
       move = { path: null, arm };
     } else {
-      const path = F.sanitizePath(payload.path, p);
+      const path = F.sanitizePath(payload.path, p, p.team);
       if (!path || path.length < 2) return hint('Draw a longer path.', true);
       move = { path, arm: null };
     }

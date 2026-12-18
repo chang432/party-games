@@ -53,7 +53,7 @@
     const col = (t) => {
       const members = s.players.filter((p) => p.team === t);
       return h('div', { class: 'sc-team-col', style: { '--c': s.teams[t].color } },
-        h('div', { class: 'sc-team-head', text: `${s.teams[t].name} · ${t === 'L' ? 'left' : 'right'} side` }),
+        h('div', { class: 'sc-team-head', text: `${s.teams[t].name} · ${t === 'L' ? 'bottom' : 'top'} half on the TV` }),
         h('div', { class: 'sc-team-list' },
           members.length === 0 && h('div', { class: 'muted', text: 'Nobody yet' }),
           members.map((p) => h('div', { class: `slot filled${p.connected ? '' : ' off'}`, style: { '--c': s.teams[t].color } }, p.vip ? '★ ' : '', p.name))));
@@ -142,7 +142,8 @@
     const isStage = screens[s.phase] === stage;
     if (s.phase === 'planning') before = { players: s.players, flags: s.flags };
     if (isStage) {
-      field.set({ players: s.players, flags: s.flags, meId: null, paths: [], showLocks: s.phase === 'planning' });
+      // Landscape TV: the map's long side runs across the screen, Red's half at the bottom.
+      field.set({ players: s.players, flags: s.flags, meId: null, paths: [], showLocks: s.phase === 'planning', orient: 'L' });
       if (s.phase === 'playing') field.play(s.replay);
     }
     const key = [s.code, s.phase === 'lobby' ? 'lobby' : isStage ? 'stage' : s.phase].join(':');

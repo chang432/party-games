@@ -202,7 +202,7 @@
     const teamBtn = (t) => h('button', {
       class: `ctf-team-btn${s.me.team === t ? ' on' : ''}`, style: { '--c': s.teams[t].color },
       onclick: () => socket.emit('player:team', { team: t })
-    }, h('b', { text: s.teams[t].name }), h('span', { text: `${s.players.filter((p) => p.team === t).length} players · ${t === 'L' ? 'left' : 'right'} side` }));
+    }, h('b', { text: s.teams[t].name }), h('span', { text: `${s.players.filter((p) => p.team === t).length} player${s.players.filter((p) => p.team === t).length === 1 ? '' : 's'}` }));
     return screen(
       h('h2', { class: 'center', text: `You’re in, ${s.me.name}!` }),
       h('p', { class: 'center muted', text: 'Pick a team:' }),

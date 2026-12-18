@@ -129,7 +129,7 @@ class Room extends BaseRoom {
       const arm = payload.arm != null ? F.sanitizeArm(payload.arm, at) : null;
       if (arm) this.arms.set(player.id, arm);
     } else {
-      path = F.sanitizePath(payload?.path, at);
+      path = F.sanitizePath(payload?.path, at, player.team);
       if (!path) return { ok: false, error: 'Start your path on your circle.' };
       if (path.length < 2) return { ok: false, error: 'Draw a longer path.' };
     }

@@ -10,11 +10,11 @@
   else root.CTF = factory();
 })(typeof self !== 'undefined' ? self : this, () => {
   const W = 800;
-  const H = 860;
+  const H = 1290; // the long side (what you scroll across on a phone)
   const MID = W / 2;
   const R = 16; // player radius
   const FLAG_R = 14; // how close you must get to grab a flag
-  const JAIL = 48; // jail square side
+  const JAIL = 96; // jail square side
   const MAX_PATH = 260; // how far everyone can move in one turn (same for all)
   const SPEED = 90; // units per second while a turn plays
   const FPS = 30;
@@ -35,7 +35,8 @@
     L: { x: FLAG_DEPTH, y: H / 2 },
     R: { x: W - FLAG_DEPTH, y: H / 2 }
   };
-  // Safe zones: a rectangle around each flag. Nobody inside one can be tagged.
+  // Safe zones: a rectangle around each flag. Nobody inside one can be tagged, and only the
+  // other team may go in (defenders can't stand guard over their own flag).
   const SAFE_DEPTH = 130; // from the back line towards the middle
   const SAFE_WIDTH = 220; // along the back line, centred on the flag
   const SAFE = {
@@ -47,10 +48,12 @@
   const isSafe = (p) => inRect(p, SAFE.L) || inRect(p, SAFE.R);
 
   // A team's jail is on its own half (prisoners there are from the other team), against the
-  // side line, halfway between the back line and the middle.
+  // side lines (one on each), halfway between the back line and the middle. A tagged player
+  // goes to whichever of the two has fewer prisoners.
+  const jailPair = (x) => [{ x, y: 0, w: JAIL, h: JAIL }, { x, y: H - JAIL, w: JAIL, h: JAIL }];
   const JAILS = {
-    L: { x: MID / 2 - JAIL / 2, y: 0, w: JAIL, h: JAIL },
-    R: { x: MID + MID / 2 - JAIL / 2, y: 0, w: JAIL, h: JAIL }
+    L: jailPair(MID / 2 - JAIL / 2),
+    R: jailPair(MID + MID / 2 - JAIL / 2)
   };
 
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -74,18 +77,20 @@
       const col = i % perRow;
       spots.push({
         x: Math.round(MID - back * (MID * 0.45 + row * R * 3.2)),
-        y: Math.round(JAIL + R * 2 + ((col + 1) * (H - JAIL - R * 2)) / (inRow + 1))
+        y: Math.round(JAIL + R * 2 + ((col + 1) * (H - 2 * (JAIL + R * 2))) / (inRow + 1)) // clear of both jails
       });
     }
     return spots;
   }
 
   /** Where the k-th prisoner sits inside a jail. */
-  function jailSpot(jailTeam, k) {
-    const j = JAILS[jailTeam];
-    const col = k % 2;
-    const row = Math.floor(k / 2) % 3;
-    return { x: j.x + j.w * (col ? 0.68 : 0.32), y: j.y + j.h * (0.22 + row * 0.28) };
+  function jailSpot(jailTeam, k, i = 0) {
+    // Two rows of three (6 fit without overlapping); any more squeeze in between.
+    const j = JAILS[jailTeam][i];
+    const slot = k % 3;
+    const row = Math.floor(k / 3) % 2;
+    const extra = Math.floor(k / 6) % 2;
+    return { x: j.x + (j.w * (slot * 2 + 1)) / 6, y: j.y + j.h * ((row ? 0.72 : 0.28) + (extra ? 0.22 : 0)) };
   }
 
   const pathLength = (pts) => {
@@ -96,10 +101,13 @@
 
   /**
    * Clean up a drawn path: it starts at `from`, stays on the field, drops tiny steps and is cut
-   * off once it reaches MAX_PATH. Returns [{x, y}, …] (first point = from), or null if the
-   * drawing doesn't start near the player.
+   * off once it reaches MAX_PATH. With `team`, it also stops at the edge of that team's own
+   * safe zone (the returned array then has blocked = true). Returns [{x, y}, …] (first
+   * point = from), or null if the drawing doesn't start near the player.
    */
-  function sanitizePath(raw, from) {
+  function sanitizePath(raw, from, team) {
+    const own = team ? SAFE[team] : null;
+    let blocked = false;
     if (!Array.isArray(raw)) return null;
     const pts = [{ x: from.x, y: from.y }];
     let len = 0;
@@ -114,19 +122,43 @@
         continue; // the path starts at the player, wherever the finger landed on them
       }
       const last = pts[pts.length - 1];
-      const d = dist(last, q);
+      let d = dist(last, q);
       if (d < MIN_STEP) continue;
+      if (own) {
+        // Walk the segment in small steps; stop just before it enters our own safe zone.
+        const steps = Math.ceil(d / 3);
+        for (let k = 1; k <= steps; k++) {
+          const t = k / steps;
+          if (inRect({ x: last.x + (q.x - last.x) * t, y: last.y + (q.y - last.y) * t }, own)) {
+            const tStop = (k - 1) / steps;
+            q.x = last.x + (q.x - last.x) * tStop;
+            q.y = last.y + (q.y - last.y) * tStop;
+            d = dist(last, q);
+            blocked = true;
+            break;
+          }
+        }
+      }
       if (len + d >= MAX_PATH) {
         const t = (MAX_PATH - len) / d;
         pts.push({ x: last.x + (q.x - last.x) * t, y: last.y + (q.y - last.y) * t });
         len = MAX_PATH;
         break;
       }
-      pts.push(q);
-      len += d;
-      if (pts.length >= MAX_POINTS) break;
+      if (d > 0.5) {
+        pts.push(q);
+        len += d;
+      }
+      if (blocked || pts.length >= MAX_POINTS) break;
     }
-    return pts.map((p) => ({ x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 }));
+    // Rounding must not nudge the end point over the zone's edge.
+    const out = pts.map((p) => ({ x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 }));
+    if (own) {
+      const end = out[out.length - 1];
+      if (out.length > 1 && inRect(end, own)) out[out.length - 1] = pts[pts.length - 1];
+    }
+    if (blocked) out.blocked = true;
+    return out;
   }
 
   /**
@@ -212,10 +244,15 @@
         f: { L: flags.L.carrier, R: flags.R.carrier }
       });
     };
-    const jailCount = (jailTeam) => ps.filter((p) => p.jailed && p.team === other(jailTeam)).length;
+    const jailCount = (jailTeam, i) =>
+      ps.filter((p) => p.jailed && p.team === other(jailTeam) && circleTouchesRect(p, 1, JAILS[jailTeam][i])).length;
     const sendToJail = (p) => {
       const jailTeam = other(p.team);
-      const spot = jailSpot(jailTeam, jailCount(jailTeam));
+      // The jail with fewer prisoners; on a tie, the one nearer to where they were tagged.
+      const counts = JAILS[jailTeam].map((_, i) => jailCount(jailTeam, i));
+      const near = JAILS[jailTeam].map((j) => Math.hypot(p.x - (j.x + j.w / 2), p.y - (j.y + j.h / 2)));
+      const i = counts[0] !== counts[1] ? (counts[0] < counts[1] ? 0 : 1) : (near[0] <= near[1] ? 0 : 1);
+      const spot = jailSpot(jailTeam, counts[i], i);
       p.jailed = true;
       p.path = null;
       p.x = spot.x;
@@ -226,8 +263,11 @@
     for (let t = 1; t <= ticks && !winner; t++) {
       for (const p of ps) {
         if (p.jailed || !p.path || p.d >= p.len) continue;
-        p.d = Math.min(p.len, p.d + step);
-        const at = pointAt(p.path, p.d);
+        const d = Math.min(p.len, p.d + step);
+        const at = pointAt(p.path, d);
+        // Your own safe zone is off limits: stop at its edge.
+        if (inRect(at, SAFE[p.team])) { p.d = p.len; continue; }
+        p.d = d;
         p.x = at.x;
         p.y = at.y;
       }
@@ -250,16 +290,17 @@
         events.push({ frame: t, type: 'tag', who: p.id, by: by.id });
       }
 
-      // Rescues
+      // Rescues: touching a jail frees the teammates in that jail.
       for (const p of ps) {
         if (p.jailed) continue;
-        const jailTeam = other(p.team);
-        if (!circleTouchesRect(p, R, JAILS[jailTeam])) continue;
-        const freed = ps.filter((q) => q.jailed && q.team === p.team);
-        if (!freed.length) continue;
-        const spots = spawnSpots(p.team, freed.length);
-        freed.forEach((q, i) => { q.jailed = false; q.x = spots[i].x; q.y = spots[i].y; q.path = null; });
-        events.push({ frame: t, type: 'rescue', by: p.id, freed: freed.map((q) => q.id) });
+        for (const jail of JAILS[other(p.team)]) {
+          if (!circleTouchesRect(p, R, jail)) continue;
+          const freed = ps.filter((q) => q.jailed && q.team === p.team && circleTouchesRect(q, 1, jail));
+          if (!freed.length) continue;
+          const spots = spawnSpots(p.team, freed.length);
+          freed.forEach((q, i) => { q.jailed = false; q.x = spots[i].x; q.y = spots[i].y; q.path = null; });
+          events.push({ frame: t, type: 'rescue', by: p.id, freed: freed.map((q) => q.id) });
+        }
       }
 
       // Grabs
@@ -298,7 +339,7 @@
 
   return {
     W, H, MID, R, FLAG_R, JAIL, MAX_PATH, SPEED, FPS, START_SLOP, MIN_STEP, ARM_LEN,
-    TEAMS, FLAG_HOME, JAILS, SAFE, isSafe, other, sideOf, spawnSpots, jailSpot, pathLength, sanitizePath, sanitizeArm, segDist, pointAt, simulate,
+    TEAMS, FLAG_HOME, JAILS, SAFE, isSafe, inRect, other, sideOf, spawnSpots, jailSpot, pathLength, sanitizePath, sanitizeArm, segDist, pointAt, simulate,
     circleTouchesRect
   };
 });

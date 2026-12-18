@@ -134,26 +134,27 @@ window.CtfField = (() => {
         });
       }
       // Jails
-      for (const team of F.TEAMS) {
-        const j = F.JAILS[team];
+      for (const team of F.TEAMS) for (const j of F.JAILS[team]) {
         ctx.fillStyle = 'rgba(27, 15, 59, 0.55)';
         ctx.fillRect(j.x, j.y, j.w, j.h);
         ctx.strokeStyle = COLORS[team];
         ctx.lineWidth = 5;
         ctx.strokeRect(j.x + 2.5, j.y + 2.5, j.w - 5, j.h - 5);
+        // Label above the jail, or below it when the jail is against the top edge of the view.
+        const half = (orient ? j.w : j.h) / 2;
+        const below = toView(j.x + j.w / 2, j.y + j.h / 2)[1] - half < 20;
         upright(j.x + j.w / 2, j.y + j.h / 2, () => {
           ctx.fillStyle = 'rgba(255,255,255,0.55)';
           ctx.font = '900 12px ui-rounded, system-ui, sans-serif';
           ctx.textAlign = 'center';
-          ctx.textBaseline = 'bottom';
-          ctx.fillText('JAIL', 0, -F.JAIL / 2 - 4);
+          ctx.textBaseline = below ? 'top' : 'bottom';
+          ctx.fillText('JAIL', 0, below ? half + 4 : -half - 4);
         });
       }
     }
 
     function drawJailBars() {
-      for (const team of F.TEAMS) {
-        const j = F.JAILS[team];
+      for (const team of F.TEAMS) for (const j of F.JAILS[team]) {
         ctx.strokeStyle = 'rgba(255,255,255,0.4)';
         ctx.lineWidth = 3;
         for (let x = j.x + 12; x < j.x + j.w - 6; x += 12) {

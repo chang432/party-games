@@ -10,7 +10,7 @@
   else root.CTF = factory();
 })(typeof self !== 'undefined' ? self : this, () => {
   const W = 800;
-  const H = 1290; // the long side (what you scroll across on a phone)
+  const H = 1032; // the long side (what you scroll across on a phone)
   const MID = W / 2;
   const R = 16; // player radius
   const FLAG_R = 14; // how close you must get to grab a flag
@@ -21,7 +21,7 @@
   const MIN_STEP = 5; // path points closer than this are merged
   const MAX_POINTS = 240;
   const START_SLOP = R * 3; // a drawn path must start this close to your player
-  const ARM_LEN = 70; // a player who stays put can stick their arms out this far (from their centre)
+  const ARM_LEN = 70; // how far a player can stick their arms out (from their centre)
 
   const TEAMS = ['L', 'R'];
   const other = (t) => (t === 'L' ? 'R' : 'L');
@@ -162,8 +162,9 @@
   }
 
   /**
-   * Arms: someone who stays put can reach out in one direction. Returns the arm's end point
-   * (ARM_LEN from `from`, towards `toward`, kept on the field), or null without a direction.
+   * Arms: anyone can reach out in one direction, standing still or moving. Returns the arm's
+   * end point as planned from where they start (ARM_LEN from `from`, towards `toward`, kept on
+   * the field), or null without a direction. While moving, the arm keeps pointing the same way.
    */
   function sanitizeArm(toward, from) {
     const x = Array.isArray(toward) ? toward[0] : toward?.x;
@@ -202,12 +203,12 @@
   /**
    * Play one turn. Everyone moves along their path at the same speed, at the same time.
    *   players: [{ id, team, x, y, jailed, path, arm }]   (path from sanitizePath, or null to stay put;
-   *            arm from sanitizeArm, only counts for a player who stays put)
+   *            arm from sanitizeArm; it moves with the player)
    *   flags:   { L: { carrier: id | null }, R: { … } }   (the flag a team defends)
    * Rules, checked every tick:
    *   - Tag: a player in the other team's half who touches an opponent standing in their own
    *     half is out: they go to that team's jail, and drop any flag they carried (it goes home).
-   *     A defender who stayed put with their arms out also tags anyone touching the arm.
+   *     A defender with their arms out also tags anyone touching the arm (moving or not).
    *     Nobody can be tagged inside a safe zone (the rectangle around each flag).
    *   - Rescue: touching the other team's jail frees every teammate in it; they respawn on
    *     their own side.
@@ -218,7 +219,8 @@
   function simulate(players, flagsIn) {
     const ps = players.map((p) => {
       const path = !p.jailed && p.path && p.path.length > 1 ? p.path : null;
-      const arm = !p.jailed && !path && p.arm && Number.isFinite(p.arm.x) && Number.isFinite(p.arm.y) ? { x: p.arm.x, y: p.arm.y } : null;
+      // The arm is kept as an offset from the player, so it travels with them.
+      const arm = !p.jailed && p.arm && Number.isFinite(p.arm.x) && Number.isFinite(p.arm.y) ? { dx: p.arm.x - p.x, dy: p.arm.y - p.y } : null;
       return { id: p.id, team: p.team, x: p.x, y: p.y, jailed: Boolean(p.jailed), path, arm, len: path ? pathLength(path) : 0, d: 0 };
     });
     const flags = {
@@ -277,7 +279,7 @@
       for (const p of ps) {
         if (p.jailed || sideOf(p.x) === p.team || isSafe(p)) continue;
         const by = ps.find((q) => !q.jailed && q.team !== p.team && sideOf(q.x) === q.team &&
-          (dist(p, q) < R * 2 || (q.arm && segDist(p, q, q.arm) < R + 3)));
+          (dist(p, q) < R * 2 || (q.arm && segDist(p, q, { x: q.x + q.arm.dx, y: q.y + q.arm.dy }) < R + 3)));
         if (by) tagged.push([p, by]);
       }
       for (const [p, by] of tagged) {

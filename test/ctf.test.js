@@ -16,7 +16,7 @@ const noFlags = () => ({ L: { carrier: null }, R: { carrier: null } });
 const fireTimer = (room) => { const t = room.timer; const fn = t._onTimeout; clearTimeout(t); fn.call(t); };
 
 test('field: split down the middle; flags at the back of each half, centred; jails on the side line', () => {
-  assert.equal(F.H, 1290, 'the long side (scrolled across on phones) is 1.5 × the original 860');
+  assert.equal(F.H, 1032, 'the long side (scrolled across on phones): 0.8 × 1290');
   assert.equal(F.MID, F.W / 2);
   for (const t of F.TEAMS) {
     assert.equal(F.sideOf(F.FLAG_HOME[t].x), t);
@@ -207,7 +207,7 @@ test('safe zones: only the other team can go into a team’s safe zone', () => {
   assert.ok(F.inRect(F.simulate([blue], noFlags()).players[0], z));
 });
 
-test('arms: a defender who stays put can reach out and tag, only on their own half', () => {
+test('arms: a defender can reach out and tag, standing still or moving, only on their own half', () => {
   // Red runner passes 50 units above a Blue defender: too far to touch, but not for an arm.
   const run = () => {
     const red = { id: 'r', team: 'L', x: F.MID + 20, y: 250 };
@@ -226,10 +226,15 @@ test('arms: a defender who stays put can reach out and tag, only on their own ha
   const down = F.sanitizeArm({ x: blue.x, y: 800 }, blue);
   assert.equal(F.simulate([run(), { ...blue, arm: down }], noFlags()).events.length, 0);
 
-  // A player who moves can't use arms.
-  const moving = { ...blue, arm };
-  moving.path = path(moving, [moving.x + 5, moving.y + 60]);
-  assert.equal(F.simulate([run(), moving], noFlags()).events.filter((e) => e.type === 'tag').length, 0);
+  // Arms travel with a moving player: from further back the arm can't reach the runner's line,
+  // but walking up towards it carries the arm into the runner.
+  const far = { ...blue, y: 400 };
+  const farArm = F.sanitizeArm({ x: far.x, y: 0 }, far);
+  assert.equal(F.simulate([run(), { ...far, arm: farArm }], noFlags()).events.length, 0, 'standing back: out of reach');
+  const walker = { ...far, arm: farArm };
+  walker.path = path(walker, [walker.x, 300]);
+  assert.equal(F.simulate([run(), { ...far, path: walker.path }], noFlags()).events.length, 0, 'walking without arms: no tag');
+  assert.deepEqual(F.simulate([run(), walker], noFlags()).events.map((e) => [e.type, e.who]), [['tag', 'r']]);
 
   // Arms out on the other team's half do nothing: Blue is in Red's half here.
   const red = { id: 'r', team: 'L', x: 200, y: 250, path: null };
@@ -249,9 +254,12 @@ test('room: staying put with arms out; teammates see the arm, the replay shows i
   assert.ok(room.unsetPath(bob));
   assert.ok(!room.arms.has(bob.id), 'changing your mind takes the arm back');
   room.setPath(bob, { stay: true, arm: [at.x, at.y - 100] });
-  room.setPath(ann, { stay: true });
+  // Arms can go with a path too.
+  const annAt = room.pos.get(ann.id);
+  assert.ok(room.setPath(ann, { path: [[annAt.x, annAt.y], [annAt.x, annAt.y + 60]], arm: [annAt.x + 100, annAt.y] }).ok);
+  assert.ok(room.arms.has(ann.id), 'a moving player keeps their arm');
   assert.equal(room.phase, 'playing');
-  assert.deepEqual(room.hostView().replay.arms.map((a) => a.id), [bob.id]);
+  assert.deepEqual(room.hostView().replay.arms.map((a) => a.id).sort(), [ann.id, bob.id].sort());
   room.destroy();
 });
 

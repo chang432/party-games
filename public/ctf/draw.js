@@ -391,7 +391,11 @@ window.CtfField = (() => {
       const nameOf = (id) => players.find((p) => p.id === id)?.name ?? '';
       scene(positions, fr.f, {
         paths: replay.paths.map((p) => ({ ...p, style: { alpha: revealing ? 0.9 : 0.35, width: 4 } })),
-        arms: (replay.arms ?? []).filter((a) => !positions.get(a.id)?.jailed),
+        // Arms travel with their player (from/to are as planned, at the start of the turn).
+        arms: (replay.arms ?? []).filter((a) => positions.get(a.id) && !positions.get(a.id).jailed).map((a) => {
+          const at = positions.get(a.id);
+          return { id: a.id, from: [at.x, at.y], to: [at.x + a.to[0] - a.from[0], at.y + a.to[1] - a.from[1]] };
+        }),
         after: () => {
           for (const e of replay.events) {
             const at = ((e.frame / replay.fps) * 1000) + replay.reveal;

@@ -2,7 +2,8 @@
    practice (solo.js).
    - createScroller: the field fills the screen's height and scrolls sideways, with a bar at the
      bottom to scrub across the map.
-   - createPlanner: draw a path from your circle (Move), or stay put and aim your arms (Reach).
+   - createPlanner: draw a path from your circle (Move) and/or aim your arms (Arms), which
+     stick out while you stand still or travel with you along your path.
    - controls: the meter, mode switch and Clear / Stay put / Lock in buttons. */
 window.CtfPlanner = (() => {
   const F = window.CTF;
@@ -98,17 +99,20 @@ window.CtfPlanner = (() => {
     for (const ev of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) field.canvas.addEventListener(ev, pointer);
 
     function reset() { draft = null; raw = []; arm = null; drawing = false; }
+    const hasPath = () => Boolean(draft && draft.length > 1);
 
+    // The mode only says what a drag changes: the path and the arm are kept together.
     return {
       get mode() { return mode; },
-      setMode(m) { if (m !== mode) { mode = m; reset(); onChange?.(); } },
+      setMode(m) { if (m !== mode) { mode = m; drawing = false; onChange?.(); } },
       reset() { reset(); mode = 'move'; },
       clear() { reset(); },
-      get draft() { return mode === 'move' ? draft : null; },
-      get arm() { return mode === 'reach' ? arm : null; },
+      clearArm() { arm = null; },
+      get draft() { return draft; },
+      get arm() { return arm; },
       pct() { return draft ? Math.round((F.pathLength(draft.map(([x, y]) => ({ x, y }))) / F.MAX_PATH) * 100) : 0; },
-      ready() { return mode === 'reach' ? Boolean(arm) : Boolean(draft && draft.length > 1); },
-      payload() { return mode === 'reach' ? { stay: true, arm } : { path: draft }; }
+      ready() { return hasPath() || Boolean(arm); },
+      payload() { return hasPath() ? { path: draft, arm } : { stay: true, arm }; }
     };
   }
 
@@ -121,17 +125,19 @@ window.CtfPlanner = (() => {
       onclick: () => { planner.setMode(m); refresh(); }
     });
     return h('div', { id: 'ctf-controls', class: 'ctf-controls' },
-      h('div', { class: 'ctf-modes' }, modeBtn('move', '✏️ Move'), modeBtn('reach', '🙌 Stay & reach')),
+      h('div', { class: 'ctf-modes' }, modeBtn('move', '✏️ Move'), modeBtn('reach', planner.arm ? '🙌 Arms out ✓' : '🙌 Arms out')),
       reach
         ? h('div', { class: 'ctf-meter' }, h('div', { class: 'ctf-meter-fill', style: { width: planner.arm ? '100%' : '0%', '--c': color } }),
           h('span', { text: planner.arm ? 'Arms out! Tags anyone who touches them' : 'Drag to aim your arms' }))
         : h('div', { class: 'ctf-meter' }, h('div', { class: 'ctf-meter-fill', style: { width: `${pct}%`, '--c': color } }),
-          h('span', { text: planner.draft ? `${pct}% of your move` : 'Draw a path from your circle' })),
-      h('div', { id: 'ctf-hint', class: 'ctf-hint', text: reach ? 'You stay put. Arms only tag on your own half.' : hint }),
+          h('span', { text: planner.draft ? `${pct}% of your move${planner.arm ? ' · arms out' : ''}` : 'Draw a path from your circle' })),
+      h('div', { id: 'ctf-hint', class: 'ctf-hint', text: reach
+        ? (planner.draft ? 'Your arms point this way the whole move. They only tag on your own half.' : 'Aim your arms. Draw a path too, or lock in to stay put. Arms only tag on your own half.')
+        : hint }),
       h('div', { class: 'ctf-btns' },
         h('button', {
-          class: 'btn ghost', text: 'Clear', disabled: !planner.ready(),
-          onclick: () => { planner.clear(); onClear?.(); refresh(); }
+          class: 'btn ghost', text: reach && planner.arm ? 'Arms in' : 'Clear', disabled: !planner.ready(),
+          onclick: () => { if (reach && planner.arm) planner.clearArm(); else planner.clear(); onClear?.(); refresh(); }
         }),
         h('button', { class: 'btn ghost', text: 'Stay put', onclick: () => { planner.reset(); lock({ stay: true }); } }),
         h('button', { class: 'btn', text: 'Lock in', disabled: !planner.ready(), onclick: () => lock(planner.payload()) })));

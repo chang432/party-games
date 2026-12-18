@@ -37,7 +37,7 @@ class Room extends BaseRoom {
     this.pos = new Map(); // id → { x, y, jailed }
     this.flags = { L: { carrier: null }, R: { carrier: null } };
     this.paths = new Map(); // locked-in paths this turn
-    this.arms = new Map(); // id → arm end point, for players who stay put with their arms out
+    this.arms = new Map(); // id → arm end point (planned from the start of the turn); moves with the player
     this.replay = null;
     this.events = []; // the last turn's events, for the TV ticker
     this.winner = null;
@@ -126,13 +126,13 @@ class Room extends BaseRoom {
     this.arms.delete(player.id);
     if (payload?.stay) {
       path = [{ x: at.x, y: at.y }];
-      const arm = payload.arm != null ? F.sanitizeArm(payload.arm, at) : null;
-      if (arm) this.arms.set(player.id, arm);
     } else {
       path = F.sanitizePath(payload?.path, at, player.team);
       if (!path) return { ok: false, error: 'Start your path on your circle.' };
       if (path.length < 2) return { ok: false, error: 'Draw a longer path.' };
     }
+    const arm = payload?.arm != null ? F.sanitizeArm(payload.arm, at) : null;
+    if (arm) this.arms.set(player.id, arm);
     this.paths.set(player.id, path);
     if (!this.checkAllReady()) this.broadcast();
     return { ok: true };

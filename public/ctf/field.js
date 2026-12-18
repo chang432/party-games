@@ -15,7 +15,7 @@
   const R = 16; // player radius
   const FLAG_R = 14; // how close you must get to grab a flag
   const JAIL = 96; // jail square side
-  const MAX_PATH = 260; // how far everyone can move in one turn (same for all)
+  const MAX_PATH = 520; // how far everyone can move in one turn (same for all)
   const SPEED = 90; // units per second while a turn plays
   const FPS = 30;
   const MIN_STEP = 5; // path points closer than this are merged
@@ -37,8 +37,8 @@
   };
   // Safe zones: a rectangle around each flag. Nobody inside one can be tagged, and only the
   // other team may go in (defenders can't stand guard over their own flag).
-  const SAFE_DEPTH = 130; // from the back line towards the middle
-  const SAFE_WIDTH = 220; // along the back line, centred on the flag
+  const SAFE_DEPTH = 98;  // from the back line towards the middle
+  const SAFE_WIDTH = 165; // along the back line, centred on the flag
   const SAFE = {
     L: { x: 0, y: H / 2 - SAFE_WIDTH / 2, w: SAFE_DEPTH, h: SAFE_WIDTH },
     R: { x: W - SAFE_DEPTH, y: H / 2 - SAFE_WIDTH / 2, w: SAFE_DEPTH, h: SAFE_WIDTH }

@@ -1,0 +1,748 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#1d2b4a">
+  <title>Bow Fight — Mockup</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #1d2b4a;
+      font-family: ui-rounded, "SF Pro Rounded", system-ui, -apple-system, sans-serif; color: #fff;
+      touch-action: none; user-select: none; -webkit-user-select: none; }
+    canvas#c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; }
+    #top { position: fixed; top: calc(env(safe-area-inset-top) + 8px); left: 6px; right: 6px;
+      display: flex; justify-content: center; flex-wrap: wrap; gap: 6px; pointer-events: none; }
+    .chip { font-weight: 800; font-size: 14px; padding: 5px 10px; border-radius: 999px; background: #0007; white-space: nowrap; }
+    .red { background: #d62a2a; } .blue { background: #2a62d6; }
+    #wind .arrow { display: inline-block; }
+    #msg { position: fixed; top: 22%; left: 0; right: 0; text-align: center; font-size: 38px; font-weight: 900;
+      text-shadow: 0 3px 0 #0006; pointer-events: none; transition: opacity .25s; opacity: 0; }
+    #msg small { display: block; font-size: 16px; font-weight: 600; opacity: .85; margin-top: 4px; }
+
+    /* ---- Bottom panel (portrait first) ---- */
+    #panel { position: fixed; bottom: 0; left: 0; right: 0; background: #0b1222ee;
+      padding: 8px 12px calc(env(safe-area-inset-bottom) + 8px); display: flex; flex-direction: column; gap: 8px; align-items: center; }
+    #panel > * { width: 100%; max-width: 520px; }
+    #scroll { position: relative; height: 34px; }
+    #mini { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 8px; }
+    #cam { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; background: transparent;
+      -webkit-appearance: none; appearance: none; cursor: grab; }
+    #cam::-webkit-slider-runnable-track { height: 34px; background: transparent; }
+    #cam::-webkit-slider-thumb { -webkit-appearance: none; width: var(--tw, 40px); height: 34px; border-radius: 6px;
+      background: #ffffff30; border: 2px solid #fff; box-shadow: 0 0 0 2px #0006; }
+    #cam::-moz-range-track { height: 34px; background: transparent; }
+    #cam::-moz-range-thumb { width: var(--tw, 40px); height: 30px; border-radius: 6px; background: #ffffff30; border: 2px solid #fff; }
+    #hint { font-size: 13px; opacity: .7; text-align: center; min-height: 16px; }
+    #tabs { display: flex; gap: 8px; }
+    #tabs button { flex: 1; }
+    button { background: #ffffff1f; color: #fff; border: 0; border-radius: 12px; padding: 10px 12px;
+      font: inherit; font-weight: 800; font-size: 16px; cursor: pointer; }
+    button:disabled { opacity: .35; cursor: default; }
+    #tabs button.on { background: #fff; color: #0b1222; }
+    .row { display: flex; align-items: center; justify-content: center; gap: 10px; height: 60px; }
+    .row.hidden { display: none; }
+    .read { font-weight: 800; font-size: 20px; font-variant-numeric: tabular-nums; min-width: 84px; text-align: center; }
+    .read small { display: block; font-size: 11px; font-weight: 600; opacity: .6; letter-spacing: .06em; }
+    #lock { background: #ffb627; color: #2a1a00; font-size: 18px; padding: 14px 18px; white-space: nowrap; }
+    #lock.done { background: #3ddc97; color: #062a1a; opacity: 1; }
+    .ctl { display: flex; align-items: center; gap: 10px; }
+    .ctl.hidden { display: none; }
+    .step { width: 58px; height: 56px; font-size: 24px; background: #ffffff2a; }
+    #plan { min-width: 84px; text-align: center; font-weight: 900; font-size: 28px; font-variant-numeric: tabular-nums; line-height: 1; }
+    #plan small { display: block; font-size: 11px; font-weight: 700; opacity: .65; margin-top: 4px; letter-spacing: .04em; }
+    #test { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 10px; font-size: 12px; opacity: .7; }
+    #test label { display: flex; align-items: center; gap: 4px; }
+    #test button { font-size: 12px; padding: 4px 8px; border-radius: 6px; }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <div id="top">
+    <div class="chip red">🏹 You</div>
+    <div class="chip" id="wind"></div>
+    <div class="chip" id="turnChip">Turn 1</div>
+    <div class="chip blue" id="dummyChip">🎯 Dummy</div>
+  </div>
+  <div id="msg"></div>
+
+  <div id="panel">
+    <div id="scroll">
+      <canvas id="mini"></canvas>
+      <input type="range" id="cam" min="0" max="1000" step="1" value="0" aria-label="Scroll the map">
+    </div>
+    <div id="hint"></div>
+    <div id="tabs">
+      <button data-mode="move">🚶 Move</button>
+      <button data-mode="shoot">🏹 Shoot</button>
+    </div>
+    <div class="row">
+      <div class="ctl" id="shootCtl">
+        <div class="read"><small>ANGLE</small><span id="angV"></span></div>
+        <div class="read"><small>POWER</small><span id="powV"></span></div>
+      </div>
+      <div class="ctl hidden" id="moveCtl">
+        <button class="step" id="left" aria-label="Plan a step left">◀</button>
+        <div id="plan"><span id="planV">0</span><small id="planL">STAY PUT</small></div>
+        <button class="step" id="right" aria-label="Plan a step right">▶</button>
+      </div>
+      <button id="lock">🔒 Lock in</button>
+    </div>
+    <div id="test">
+      <label><input type="checkbox" id="full"> Full arc</label>
+      <label><input type="checkbox" id="noWind"> No wind</label>
+      <label><input type="checkbox" id="dummyWalks" checked> Dummy walks</label>
+      <button id="zoomBtn">🔍 In</button>
+      <button id="newMap">New map</button>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const cv = $('c'), ctx = cv.getContext('2d');
+  const mini = $('mini'), mctx = mini.getContext('2d');
+  const camInput = $('cam');
+
+  // ---- Tuning ----
+  const WORLD_W = 3200, WORLD_H = 900;
+  const G = 900;            // gravity, px/s²
+  const MAX_V = 1800;       // arrow speed at 100% power
+  const MAX_WIND = 160;     // horizontal accel at full wind, px/s²
+  const DT = 1 / 240;       // physics step
+  const PREVIEW_T = 0.25;   // seconds of arc shown while aiming
+  const HP_MAX = 100, DMG_HEAD = 50, DMG_BODY = 25;
+  const STEPS_PER_TURN = 5, STEP_PX = 40, STEP_TIME = 0.3, MAX_CLIMB = 40;
+
+  // ---- View: the world fills the screen height and scrolls sideways ----
+  // zoom 1 = the world's full height fills the view; 0.5 (default) = zoomed out 2x, with extra sky above.
+  let zoom = 0.5;
+  let scale = 1, W = 0, H = 0, dpr = 1, viewW = 0, offY = 0;
+  const px = (n) => n / scale; // n screen pixels, in world units (for text and markers)
+  let camX = 0, camTarget = null, follow = null; // follow: null | 'arrow' | 'me'
+  const maxCam = () => Math.max(0, WORLD_W - viewW);
+  const clampCam = (x) => (maxCam() === 0 ? (WORLD_W - viewW) / 2 : Math.max(0, Math.min(maxCam(), x)));
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = innerWidth; H = innerHeight;
+    cv.width = W * dpr; cv.height = H * dpr;
+    const usableH = H - $('panel').getBoundingClientRect().height;
+    scale = usableH / WORLD_H * zoom;
+    offY = usableH - WORLD_H * scale; // ground stays at the bottom; sky fills the rest
+    viewW = W / scale;
+    camX = clampCam(camX);
+    const mw = mini.clientWidth, mh = mini.clientHeight;
+    mini.width = mw * dpr; mini.height = mh * dpr;
+    camInput.style.setProperty('--tw', Math.max(28, mw * Math.min(1, viewW / WORLD_W)) + 'px');
+    camInput.disabled = maxCam() === 0;
+  }
+  addEventListener('resize', resize);
+  new ResizeObserver(resize).observe($('panel'));
+
+  // The slider is the only way to scroll by hand.
+  camInput.addEventListener('input', () => {
+    camX = clampCam(camInput.value / 1000 * maxCam());
+    camTarget = null; follow = null;
+  });
+  // Pan so x is in view, with a bit of room in front of where the player faces.
+  const panTo = (x, lead = 0.5) => { camTarget = clampCam(x - viewW * lead); };
+  const panToPlayer = () => panTo(me.x, me.face > 0 ? 0.3 : 0.7);
+
+  // ---- Terrain: a heightmap, one sample every STEP px ----
+  const STEP = 4, N = WORLD_W / STEP + 1;
+  const ground = new Float32Array(N);
+  const groundY = (x) => {
+    if (x <= 0) return ground[0];
+    if (x >= WORLD_W) return ground[N - 1];
+    const i = Math.floor(x / STEP), t = x / STEP - i;
+    return ground[i] * (1 - t) + ground[i + 1] * t;
+  };
+
+  function makeTerrain() {
+    const rnd = (a, b) => a + Math.random() * (b - a);
+    const waves = [[rnd(30, 60), rnd(.002, .004)], [rnd(15, 30), rnd(.006, .01)], [rnd(5, 10), rnd(.02, .03)]]
+      .map(([amp, f]) => ({ amp, f, p: rnd(0, Math.PI * 2) }));
+    // A big hill near the middle, plus a couple of smaller ones on the way.
+    const hills = [{ x: rnd(1400, 1800), w: rnd(200, 320), h: rnd(150, 260) }];
+    for (let k = 0; k < 2; k++) hills.push({ x: rnd(700, 2500), w: rnd(120, 220), h: rnd(40, 140) });
+    for (let i = 0; i < N; i++) {
+      const x = i * STEP;
+      let y = 700;
+      for (const hl of hills) y -= hl.h * Math.exp(-(((x - hl.x) / hl.w) ** 2));
+      for (const w of waves) y += w.amp * Math.sin(x * w.f + w.p);
+      ground[i] = y;
+    }
+    // Flatten a pad under each archer's start so they stand level.
+    for (const a of [me, dummy]) {
+      const padY = groundY(a.x);
+      for (let i = 0; i < N; i++) {
+        const d = Math.abs(i * STEP - a.x);
+        if (d < 70) { const t = d < 35 ? 1 : 1 - (d - 35) / 35; ground[i] = ground[i] * (1 - t) + padY * t; }
+      }
+    }
+    for (let i = 0; i < N; i++) ground[i] = Math.max(260, Math.min(840, ground[i]));
+    makeScenery();
+  }
+
+  let mountains = [], clouds = [];
+  function makeScenery() {
+    mountains = [0, 1].map((layer) => {
+      const pts = [], p = Math.random() * 10;
+      for (let x = 0; x <= WORLD_W; x += 20)
+        pts.push(470 + layer * 90 - 90 * Math.abs(Math.sin(x * .0025 + p + layer)) - 30 * Math.sin(x * .011 + p * 2));
+      return pts;
+    });
+    clouds = Array.from({ length: 26 }, () => ({ x: Math.random() * WORLD_W, y: -800 + Math.random() * 1080, s: .6 + Math.random() * .8, v: 6 + Math.random() * 10 }));
+  }
+
+  // ---- Archers ----
+  const START_ME = 350, START_DUMMY = 2850;
+  const me = { x: START_ME, face: 1, color: '#e2453c', hp: HP_MAX, walk: 0 };
+  const dummy = { x: START_DUMMY, face: -1, color: '#3d7be2', hp: HP_MAX, flash: 0, walk: 0 };
+  const feet = (a) => ({ x: a.x, y: groundY(a.x) });
+  const shoulder = (a) => { const f = feet(a); return { x: f.x, y: f.y - 56 }; };
+  const head = (a) => { const f = feet(a); return { x: f.x, y: f.y - 74, r: 11 }; };
+
+  // Aim: degrees above horizontal, in the direction the player faces; power 0..1.
+  const aim = { angle: 45, power: 0.6 };
+  const aimDir = (a, deg) => { const r = deg * Math.PI / 180; return { x: Math.cos(r) * a.face, y: -Math.sin(r) }; };
+  function launch() {
+    const d = aimDir(me, aim.angle), s = shoulder(me);
+    const hand = { x: s.x + d.x * 20, y: s.y + d.y * 20 };
+    return { x: hand.x + d.x * 22, y: hand.y + d.y * 22, vx: d.x * aim.power * MAX_V, vy: d.y * aim.power * MAX_V };
+  }
+  // Rotate the aim counter-clockwise on screen; going past straight up turns the archer around.
+  function rotateAim(ccw) {
+    let a = aim.angle + ccw * me.face;
+    if (a > 90) { me.face = -me.face; a = 180 - a; }
+    aim.angle = Math.max(-30, Math.min(90, a));
+  }
+
+  // ---- Turn state ----
+  // Everyone plans at the same time, then it all plays out at once:
+  //   plan   → pick Move (steps) or Shoot (angle + power), then Lock in
+  //   reveal → everyone's locked-in plans show for a moment
+  //   run    → walking and arrows all happen together
+  //   wait   → short pause, then the next turn · ko → game over
+  let state = 'plan', mode = 'shoot';
+  let plan = 0;          // planned steps: negative = left, positive = right
+  let myAction = null;   // what got locked in: { steps } or { shoot: { angle, power } }
+  let dummyPlan = 0;
+  let walkers = [];      // archers walking during the run
+  let arrow = null, stuck = [], popups = [], trail = [], lastPath = [];
+  let wind = 0, turnNo = 1, phaseAt = 0;
+
+  function newWind() {
+    wind = $('noWind').checked ? 0 : Math.round((Math.random() * 2 - 1) * 10) / 10;
+    $('wind').innerHTML = wind === 0 ? '🍃 No wind'
+      : `🍃 <span class="arrow" style="transform:scaleX(${wind < 0 ? -1 : 1})">➜</span> ${Math.round(Math.abs(wind) * 10)}`;
+  }
+
+  function newRound() {
+    me.x = START_ME; me.face = 1; dummy.x = START_DUMMY;
+    makeTerrain();
+    me.hp = HP_MAX; dummy.hp = HP_MAX;
+    stuck = []; popups = []; trail = []; lastPath = []; arrow = null; walkers = [];
+    turnNo = 0; mode = 'shoot';
+    showMsg('');
+    startTurn();
+    camX = camTarget; camTarget = null;
+  }
+
+  function startTurn() {
+    state = 'plan'; turnNo++;
+    plan = 0; myAction = null; dummyPlan = 0;
+    $('turnChip').textContent = 'Turn ' + turnNo;
+    newWind(); panToPlayer(); sync();
+  }
+
+  function setMode(m) {
+    if (state !== 'plan') return;
+    mode = m;
+    if (m === 'move' && plan) me.face = Math.sign(plan);
+    sync();
+  }
+
+  // Why a step from x in direction dir can't be taken (or null if it can).
+  // `other` is the archer to bump into; planning leaves it out, since they may move too.
+  function blocked(x, dir, other) {
+    const to = x + dir * STEP_PX;
+    if (to < 40 || to > WORLD_W - 40) return 'Edge of the map';
+    if (groundY(x) - groundY(to) > MAX_CLIMB) return 'Too steep';
+    if (other && (Math.abs(to - other.x) < 70 || Math.sign(other.x - x) !== Math.sign(other.x - to))) return 'Bumped';
+    return null;
+  }
+
+  // ◀ / ▶ while planning: grow the move arrow one step, or take a step back off it.
+  function planStep(dir) {
+    if (state !== 'plan' || mode !== 'move') return;
+    if (plan !== 0 && Math.sign(plan) !== dir) plan += dir;
+    else if (Math.abs(plan) >= STEPS_PER_TURN) return showMsg('5 steps max');
+    else {
+      const why = blocked(me.x + plan * STEP_PX, dir, null);
+      if (why) return showMsg('🚫', why);
+      plan += dir;
+    }
+    if (plan) me.face = Math.sign(plan);
+    const end = me.x + plan * STEP_PX - camX; // keep the end of the arrow in view
+    if (end < viewW * 0.1 || end > viewW * 0.9) panTo(me.x + plan * STEP_PX);
+    sync();
+  }
+
+  // The dummy picks a few random steps (if it's allowed to walk).
+  function planDummy() {
+    if (!$('dummyWalks').checked) return 0;
+    const dir = Math.random() < 0.5 ? -1 : 1, want = Math.floor(Math.random() * 4);
+    let n = 0;
+    while (n < want && !blocked(dummy.x + dir * n * STEP_PX, dir, null)) n++;
+    return dir * n;
+  }
+
+  function lockIn() {
+    if (state !== 'plan') return;
+    if (mode === 'shoot' && aim.power < 0.05) return showMsg('Pull back the bow first');
+    myAction = mode === 'shoot' ? { shoot: { ...aim } } : { steps: plan };
+    dummyPlan = planDummy();
+    state = 'reveal'; phaseAt = performance.now() + 1000;
+    sync();
+  }
+
+  function run() {
+    state = 'run';
+    walkers = [];
+    const walker = (a, other, steps) => ({ a, other, dir: Math.sign(steps), left: Math.abs(steps), from: a.x, t: 0 });
+    if (myAction.steps) walkers.push(walker(me, dummy, myAction.steps));
+    if (dummyPlan) walkers.push(walker(dummy, me, dummyPlan));
+    if (myAction.shoot) {
+      arrow = launch();
+      trail = [{ x: arrow.x, y: arrow.y }];
+      follow = 'arrow';
+    } else if (myAction.steps) follow = 'me';
+    sync();
+  }
+
+  // Walk everyone one step at a time; a step that's blocked ends that archer's walk.
+  function updateWalkers(dt) {
+    for (const w of walkers) {
+      if (w.left === 0) continue;
+      if (w.t === 0) {
+        const why = blocked(w.a.x, w.dir, w.other);
+        if (why) {
+          w.left = 0;
+          popups.push({ x: w.a.x, y: groundY(w.a.x) - 110, text: '🚫 ' + why, t: 0 });
+          continue;
+        }
+        w.from = w.a.x; w.a.face = w.dir;
+      }
+      w.t = Math.min(1, w.t + dt / STEP_TIME);
+      w.a.x = w.from + w.dir * STEP_PX * w.t;
+      w.a.walk = w.t;
+      if (w.t === 1) { w.t = 0; w.left--; w.a.walk = 0; }
+    }
+  }
+
+  function finishRun() {
+    walkers = []; follow = null;
+    if (dummy.hp === 0) {
+      state = 'ko'; sync();
+      return showMsg('K.O.!', `Down on turn ${turnNo} · tap New map to go again`);
+    }
+    state = 'wait'; phaseAt = performance.now() + 1100;
+    sync();
+  }
+
+  // ---- Collisions ----
+  const distSeg = (px, py, ax, ay, bx, by) => {
+    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+    const t = l2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0;
+    return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+  };
+  function hitDummy(x, y) {
+    const h = head(dummy);
+    if (Math.hypot(x - h.x, y - h.y) < h.r) return 'head';
+    const f = feet(dummy);
+    if (distSeg(x, y, f.x, f.y - 2, f.x, f.y - 62) < 10) return 'body';
+    return null;
+  }
+
+  function step(dt) {
+    const a = arrow;
+    a.vx += wind * MAX_WIND * dt;
+    a.vy += G * dt;
+    a.x += a.vx * dt; a.y += a.vy * dt;
+    const ang = Math.atan2(a.vy, a.vx);
+    const tx = a.x + Math.cos(ang) * 16, ty = a.y + Math.sin(ang) * 16; // the tip
+    const part = hitDummy(tx, ty);
+    if (part) return land(tx, ty, ang, part);
+    if (ty >= groundY(tx)) return land(tx, groundY(tx) + 2, ang, 'ground');
+    if (a.x < -600 || a.x > WORLD_W + 600 || a.y > WORLD_H + 200) return land(null, null, ang, 'out');
+  }
+
+  function land(x, y, ang, what) {
+    lastPath = trail.slice();
+    // Arrows in the dummy are kept relative to it, so they move when it walks.
+    if (x !== null) stuck.push(what === 'ground' ? { x, y, ang, on: null } : { dx: x - dummy.x, dy: y - groundY(dummy.x), ang, on: dummy });
+    arrow = null; follow = null;
+    if (what === 'head' || what === 'body') {
+      const dmg = what === 'head' ? DMG_HEAD : DMG_BODY;
+      dummy.hp = Math.max(0, dummy.hp - dmg); dummy.flash = 1;
+      popups.push({ x, y: y - 20, text: (what === 'head' ? 'HEADSHOT −' : '−') + dmg, t: 0, gold: what === 'head' });
+      showMsg(what === 'head' ? 'Headshot!' : 'Hit!');
+    } else {
+      const off = x === null || x < 0 || x > WORLD_W;
+      showMsg('Miss', off ? 'Off the map' : `${Math.round(Math.abs(x - dummy.x) / 10)} m ${(x - me.x) * (dummy.x - me.x) > 0 && Math.abs(x - me.x) < Math.abs(dummy.x - me.x) ? 'short' : 'long'}`);
+    }
+  }
+
+  let msgTimer = 0;
+  function showMsg(text, sub) {
+    const el = $('msg');
+    clearTimeout(msgTimer);
+    if (!text) { el.style.opacity = 0; return; }
+    el.innerHTML = text + (sub ? `<small>${sub}</small>` : '');
+    el.style.opacity = 1;
+    if (state !== 'ko') msgTimer = setTimeout(() => { el.style.opacity = 0; }, 1300);
+  }
+
+  // ---- UI ----
+  function sync() {
+    const planning = state === 'plan';
+    for (const b of document.querySelectorAll('#tabs button')) {
+      b.classList.toggle('on', b.dataset.mode === mode);
+      b.disabled = !planning;
+    }
+    $('shootCtl').classList.toggle('hidden', mode !== 'shoot');
+    $('moveCtl').classList.toggle('hidden', mode !== 'move');
+    $('left').disabled = $('right').disabled = !planning;
+    const lock = $('lock');
+    lock.disabled = !planning;
+    lock.classList.toggle('done', state === 'reveal' || state === 'run');
+    lock.textContent = planning || state === 'ko' ? '🔒 Lock in' : state === 'wait' ? '…' : '✓ Locked';
+    $('planV').textContent = plan > 0 ? `${plan} ▶` : plan < 0 ? `◀ ${-plan}` : '0';
+    $('planL').textContent = plan ? `STEP${Math.abs(plan) > 1 ? 'S' : ''} ${plan > 0 ? 'RIGHT' : 'LEFT'}` : 'STAY PUT';
+    $('hint').textContent =
+      state === 'ko' ? 'Tap New map to play again'
+      : state === 'reveal' ? 'Everyone’s locked in…'
+      : state === 'run' ? 'Go!'
+      : state === 'wait' ? 'Next turn…'
+      : mode === 'move' ? `Tap ◀ ▶ to plan up to ${STEPS_PER_TURN} steps, then Lock in`
+      : 'Drag anywhere to pull back the bow, then Lock in';
+    $('angV').textContent = `${me.face < 0 ? '◀ ' : ''}${Math.round(aim.angle)}°${me.face > 0 ? ' ▶' : ''}`;
+    $('powV').textContent = Math.round(aim.power * 100) + '%';
+    $('dummyChip').textContent = `🎯 Dummy · ${dummy.hp}`;
+  }
+
+  for (const b of document.querySelectorAll('#tabs button')) b.onclick = () => setMode(b.dataset.mode);
+  $('lock').onclick = lockIn;
+  $('left').onclick = () => planStep(-1);
+  $('right').onclick = () => planStep(1);
+  $('newMap').onclick = newRound;
+  $('zoomBtn').onclick = () => {
+    const mid = camX + viewW / 2; // keep the same spot in the middle
+    zoom = zoom === 1 ? 0.5 : 1;
+    $('zoomBtn').textContent = zoom === 1 ? '🔍 Out' : '🔍 In';
+    resize(); camX = clampCam(mid - viewW / 2); camTarget = null;
+  };
+  $('noWind').onchange = () => { if (state === 'plan') newWind(); };
+
+  // Drag anywhere on the map to aim (pull back like a bowstring).
+  const DRAG_FULL = 170; // screen px of pull for 100% power
+  let drag = null;
+  cv.addEventListener('pointerdown', (e) => {
+    if (state !== 'plan' || mode !== 'shoot') return;
+    drag = { x: e.clientX, y: e.clientY };
+    cv.setPointerCapture(e.pointerId);
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const dx = drag.x - e.clientX, dy = drag.y - e.clientY;
+    const len = Math.hypot(dx, dy);
+    if (len < 8) return;
+    if (Math.abs(dx) > 2) me.face = dx > 0 ? 1 : -1;
+    aim.angle = Math.max(-30, Math.min(90, Math.atan2(-dy, Math.abs(dx)) * 180 / Math.PI));
+    aim.power = Math.min(1, len / DRAG_FULL);
+    sync();
+  });
+  const endDrag = () => { drag = null; };
+  cv.addEventListener('pointerup', endDrag);
+  cv.addEventListener('pointercancel', endDrag);
+
+  addEventListener('keydown', (e) => {
+    if (state !== 'plan') return;
+    const big = e.shiftKey ? 5 : 1;
+    if (e.key === 'm') setMode('move');
+    else if (e.key === 's') setMode('shoot');
+    else if (e.key === 'Enter' || (e.key === ' ' && mode === 'shoot')) lockIn();
+    else if (mode === 'move') {
+      if (e.key === 'ArrowLeft') planStep(-1);
+      else if (e.key === 'ArrowRight') planStep(1);
+      else return;
+    } else {
+      if (e.key === 'ArrowLeft') rotateAim(big);
+      else if (e.key === 'ArrowRight') rotateAim(-big);
+      else if (e.key === 'ArrowUp') aim.power = Math.min(1, aim.power + .01 * big);
+      else if (e.key === 'ArrowDown') aim.power = Math.max(0, aim.power - .01 * big);
+      else return;
+    }
+    e.preventDefault(); sync();
+  });
+
+  // ---- Drawing (world coordinates) ----
+  function drawSky(t) {
+    const g = ctx.createLinearGradient(0, -WORLD_H, 0, WORLD_H);
+    g.addColorStop(0, '#244a8a'); g.addColorStop(.45, '#3b6fb6'); g.addColorStop(.8, '#9fc7e8'); g.addColorStop(1, '#f3d9b1');
+    ctx.fillStyle = g; ctx.fillRect(-2000, -2000, WORLD_W + 4000, WORLD_H + 4000);
+    ctx.fillStyle = '#fff3c4'; ctx.beginPath(); ctx.arc(camX + viewW * 0.8, -offY / scale + px(90), 46, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffffffcc';
+    const span = WORLD_W + 300;
+    for (const c of clouds) {
+      const x = ((c.x + t * c.v * (1 + wind)) % span + span) % span - 150;
+      for (const [ox, oy, r] of [[0, 0, 28], [26, -10, 34], [56, 0, 26], [28, 8, 24]]) {
+        ctx.beginPath(); ctx.arc(x + ox * c.s, c.y + oy * c.s, r * c.s, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    // Two mountain layers with parallax (the far one moves less as you scroll).
+    [['#7f9cc4', 0.6], ['#6a8a9e', 0.35]].forEach(([col, k], i) => {
+      const m = mountains[i];
+      ctx.save(); ctx.translate(camX * k, 0);
+      ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(-2000, WORLD_H); ctx.lineTo(-2000, m[0]);
+      m.forEach((y, j) => ctx.lineTo(j * 20, y));
+      ctx.lineTo(WORLD_W + 2000, m[m.length - 1]); ctx.lineTo(WORLD_W + 2000, WORLD_H); ctx.fill();
+      ctx.restore();
+    });
+  }
+
+  function drawGround() {
+    // Extend past the world edges so the view never shows a cut-off.
+    const edge = (dy) => { ctx.lineTo(-2000, ground[0] + dy); for (let i = 0; i < N; i++) ctx.lineTo(i * STEP, ground[i] + dy); ctx.lineTo(WORLD_W + 2000, ground[N - 1] + dy); };
+    ctx.beginPath(); ctx.moveTo(-2000, WORLD_H + 2000); edge(0); ctx.lineTo(WORLD_W + 2000, WORLD_H + 2000); ctx.closePath();
+    const g = ctx.createLinearGradient(0, 300, 0, WORLD_H + 200);
+    g.addColorStop(0, '#8a5a32'); g.addColorStop(1, '#4e321c');
+    ctx.fillStyle = g; ctx.fill();
+    ctx.lineJoin = 'round';
+    ctx.beginPath(); edge(4); ctx.strokeStyle = '#4caf50'; ctx.lineWidth = 12; ctx.stroke();
+    ctx.beginPath(); edge(-1); ctx.strokeStyle = '#7bd66f'; ctx.lineWidth = 4; ctx.stroke();
+  }
+
+  function drawArrow(x, y, ang) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
+    ctx.strokeStyle = '#6b4a2b'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-18, 0); ctx.lineTo(14, 0); ctx.stroke();
+    ctx.fillStyle = '#c9ced6'; ctx.beginPath(); ctx.moveTo(20, 0); ctx.lineTo(12, -4); ctx.lineTo(12, 4); ctx.fill();
+    ctx.fillStyle = '#f2e6cf';
+    ctx.beginPath(); ctx.moveTo(-12, 0); ctx.lineTo(-20, -6); ctx.lineTo(-22, -6); ctx.lineTo(-17, 0); ctx.lineTo(-22, 6); ctx.lineTo(-20, 6); ctx.fill();
+    ctx.restore();
+  }
+
+  function drawArcher(a, deg, power, nocked) {
+    const f = feet(a), s = shoulder(a), hd = head(a);
+    const d = aimDir(a, deg), p = { x: -d.y, y: d.x };
+    const hip = { x: f.x, y: f.y - 30 };
+    const swing = Math.sin(a.walk * Math.PI * 2) * 8; // legs swing while walking
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#2b2b33'; ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.moveTo(f.x - 9 + swing, groundY(f.x - 9 + swing)); ctx.lineTo(hip.x, hip.y);
+    ctx.lineTo(f.x + 9 - swing, groundY(f.x + 9 - swing)); ctx.stroke();
+    ctx.strokeStyle = a.flash > 0 ? '#fff' : a.color; ctx.lineWidth = 14;
+    ctx.beginPath(); ctx.moveTo(hip.x, hip.y + 2); ctx.lineTo(s.x, s.y + 2); ctx.stroke();
+    ctx.fillStyle = a.flash > 0 ? '#fff' : '#f1c9a0';
+    ctx.beginPath(); ctx.arc(hd.x, hd.y, hd.r, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = a.color;
+    ctx.beginPath(); ctx.arc(hd.x, hd.y, hd.r + 1, Math.PI * 0.95, Math.PI * 2.05); ctx.fill();
+    ctx.fillStyle = '#222'; ctx.beginPath(); ctx.arc(hd.x + 4 * a.face, hd.y + 1, 1.8, 0, Math.PI * 2); ctx.fill();
+    // Bow and string
+    const hand = { x: s.x + d.x * 20, y: s.y + d.y * 20 };
+    const pull = 4 + power * 16;
+    const nock = { x: hand.x - d.x * pull, y: hand.y - d.y * pull };
+    const tipA = { x: hand.x + p.x * 24 - d.x * 4, y: hand.y + p.y * 24 - d.y * 4 };
+    const tipB = { x: hand.x - p.x * 24 - d.x * 4, y: hand.y - p.y * 24 - d.y * 4 };
+    ctx.strokeStyle = '#ddd'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(tipA.x, tipA.y); ctx.lineTo(nock.x, nock.y); ctx.lineTo(tipB.x, tipB.y); ctx.stroke();
+    ctx.strokeStyle = '#7a4b22'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(tipA.x, tipA.y); ctx.quadraticCurveTo(hand.x + d.x * 14, hand.y + d.y * 14, tipB.x, tipB.y); ctx.stroke();
+    ctx.strokeStyle = '#f1c9a0'; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(hand.x, hand.y); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(nock.x, nock.y); ctx.stroke();
+    if (nocked) drawArrow(nock.x + d.x * 18, nock.y + d.y * 18, Math.atan2(d.y, d.x));
+  }
+
+  function drawHp(a) {
+    const hd = head(a), w = Math.max(70, px(44)), bh = Math.max(8, px(5)), x = hd.x - w / 2, y = hd.y - 24 - bh;
+    ctx.fillStyle = '#0008'; ctx.fillRect(x - 2, y - 2, w + 4, bh + 4);
+    ctx.fillStyle = a.hp > 50 ? '#3ddc97' : a.hp > 25 ? '#ffb627' : '#ff5d73';
+    ctx.fillRect(x, y, w * a.hp / HP_MAX, bh);
+  }
+
+  // A planned move: an arrow along the ground, a dot per step, and a faint ghost where it ends.
+  function drawMovePlan(a, steps, color, ghost) {
+    if (!steps) return;
+    const dir = Math.sign(steps), endX = a.x + steps * STEP_PX, lift = Math.max(16, px(9));
+    const yAt = (x) => groundY(x) - lift;
+    if (ghost) {
+      ctx.globalAlpha = 0.35;
+      drawArcher({ ...a, x: endX, face: dir, walk: 0, flash: 0 }, 8, 0, false);
+      ctx.globalAlpha = 1;
+    }
+    const tipLen = Math.max(12, px(9)), lineEnd = endX - dir * tipLen * 0.8;
+    ctx.strokeStyle = color; ctx.lineWidth = Math.max(5, px(4)); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath(); ctx.moveTo(a.x, yAt(a.x));
+    for (let x = a.x; (lineEnd - x) * dir > 0; x += dir * 6) ctx.lineTo(x, yAt(x));
+    ctx.lineTo(lineEnd, yAt(lineEnd)); ctx.stroke();
+    const ang = Math.atan2(yAt(endX) - yAt(endX - dir * 8), dir * 8);
+    ctx.save(); ctx.translate(endX, yAt(endX)); ctx.rotate(ang);
+    ctx.fillStyle = color; ctx.beginPath();
+    ctx.moveTo(tipLen * 0.4, 0); ctx.lineTo(-tipLen, -tipLen * 0.75); ctx.lineTo(-tipLen, tipLen * 0.75); ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = '#fff';
+    for (let k = 1; k < Math.abs(steps); k++) {
+      const x = a.x + dir * k * STEP_PX;
+      ctx.beginPath(); ctx.arc(x, yAt(x), Math.max(2.5, px(2)), 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  // The bow is drawn and the preview shows while planning a shot, and while it's revealed.
+  const showingAim = () => (state === 'plan' && mode === 'shoot') || (state === 'reveal' && !!myAction?.shoot);
+
+  function drawPreview() {
+    if (!showingAim()) return;
+    let { x, y, vx, vy } = launch(); // gravity only, no wind
+    const full = $('full').checked, tMax = full ? 8 : PREVIEW_T;
+    ctx.fillStyle = '#fff';
+    for (let t = 0, k = 0; t < tMax; t += 1 / 60, k++) {
+      vy += G / 60; x += vx / 60; y += vy / 60;
+      if (y > groundY(x) || x < -50 || x > WORLD_W + 50) break;
+      if (k % 3 === 0) {
+        ctx.globalAlpha = full ? .8 : Math.max(0, 1 - t / tMax);
+        ctx.beginPath(); ctx.arc(x, y, Math.max(3.2, px(2.2)), 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawLastPath() {
+    if (lastPath.length < 2) return;
+    ctx.setLineDash([px(4), px(6)]); ctx.strokeStyle = '#ffffff55'; ctx.lineWidth = px(1.5);
+    ctx.beginPath(); lastPath.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // ---- Drawing (screen coordinates) ----
+  // A tag on the screen edge pointing at an archer who's scrolled out of view.
+  function drawOffscreen(a, label, color) {
+    const sx = (a.x - camX) * scale;
+    if (sx > -10 && sx < W + 10) return;
+    const left = sx < 0, y = offY + (groundY(a.x) - 50) * scale;
+    const dist = Math.round(Math.abs(a.x - (camX + viewW / 2)) / 10);
+    const text = left ? `◀ ${label} ${dist} m` : `${label} ${dist} m ▶`;
+    ctx.font = '800 13px system-ui';
+    const w = ctx.measureText(text).width + 16, x = left ? 6 : W - 6 - w;
+    ctx.fillStyle = color; ctx.beginPath(); ctx.roundRect(x, y - 12, w, 24, 12); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText(text, x + 8, y + 1);
+    ctx.textBaseline = 'alphabetic';
+  }
+
+  // The minimap behind the slider: the whole terrain, both archers and the arrow.
+  function drawMini() {
+    const mw = mini.width, mh = mini.height, sx = mw / WORLD_W;
+    const sy = (y) => ((y - 200) / (WORLD_H - 200)) * mh;
+    mctx.fillStyle = '#5b86c4'; mctx.fillRect(0, 0, mw, mh);
+    mctx.fillStyle = '#5e3e22'; mctx.beginPath(); mctx.moveTo(0, mh);
+    for (let i = 0; i < N; i += 4) mctx.lineTo(i * STEP * sx, sy(ground[i]));
+    mctx.lineTo(mw, mh); mctx.fill();
+    const dot = (x, y, c, r) => { mctx.fillStyle = c; mctx.beginPath(); mctx.arc(x * sx, Math.max(r, sy(y)), r, 0, Math.PI * 2); mctx.fill(); };
+    dot(me.x, groundY(me.x) - 40, '#ff6b62', 4 * dpr);
+    dot(dummy.x, groundY(dummy.x) - 40, '#7fb0ff', 4 * dpr);
+    if (arrow) dot(arrow.x, arrow.y, '#ffd23f', 3 * dpr);
+  }
+
+  // ---- Loop ----
+  let last = performance.now(), acc = 0;
+  function frame(now) {
+    const dt = Math.min(.05, (now - last) / 1000); last = now;
+
+    if (state === 'reveal' && now >= phaseAt) run();
+    if (state === 'run') {
+      if (arrow) {
+        acc += dt;
+        while (acc >= DT && arrow) { step(DT); acc -= DT; }
+        if (arrow) trail.push({ x: arrow.x, y: arrow.y }); if (trail.length > 1200) trail.shift();
+      } else acc = 0;
+      updateWalkers(dt);
+      if (follow === 'arrow' && arrow) panTo(arrow.x);
+      else if (follow === 'me') panTo(me.x);
+      if (!arrow && walkers.every((w) => w.left === 0)) finishRun();
+    }
+    if (state === 'wait' && now >= phaseAt) startTurn();
+
+    if (!walkers.some((w) => w.a === dummy && w.left > 0)) dummy.face = me.x < dummy.x ? -1 : 1;
+    dummy.flash = Math.max(0, dummy.flash - dt * 5);
+    popups = popups.filter((p) => (p.t += dt) < 1.4);
+
+    if (camTarget !== null) {
+      camX += (camTarget - camX) * (1 - Math.exp(-dt * (follow ? 10 : 5)));
+      if (Math.abs(camTarget - camX) < 0.5) { camX = camTarget; if (!follow) camTarget = null; }
+    }
+    if (maxCam() > 0) camInput.value = Math.round(camX / maxCam() * 1000);
+
+    // World
+    ctx.setTransform(dpr * scale, 0, 0, dpr * scale, -camX * dpr * scale, dpr * offY);
+    drawSky(now / 1000);
+    drawLastPath();
+    drawGround();
+    const drawStuck = (s) => {
+      const x = s.on ? s.on.x + s.dx : s.x, y = s.on ? groundY(s.on.x) + s.dy : s.y;
+      drawArrow(x - Math.cos(s.ang) * 12, y - Math.sin(s.ang) * 12, s.ang);
+    };
+    for (const s of stuck) if (!s.on) drawStuck(s);
+    // Planned moves: yours while planning; everyone's at the reveal; what's left of them while walking.
+    if (state === 'plan' && mode === 'move') drawMovePlan(me, plan, '#ff8a80', true);
+    if (state === 'reveal') { drawMovePlan(me, myAction.steps || 0, '#ff8a80', true); drawMovePlan(dummy, dummyPlan, '#8fb8ff', true); }
+    if (state === 'run') for (const w of walkers) drawMovePlan(w.a, w.dir * w.left - (w.t > 0 ? w.dir * w.t : 0), w.a === me ? '#ff8a80' : '#8fb8ff', false);
+    const aiming = showingAim();
+    drawArcher(me, aiming ? aim.angle : 8, aiming ? aim.power : 0, aiming);
+    drawArcher(dummy, 8, 0, false);
+    for (const s of stuck) if (s.on) drawStuck(s);
+    drawHp(dummy);
+    drawPreview();
+    if (arrow) {
+      ctx.strokeStyle = '#ffffff60'; ctx.lineWidth = px(2);
+      ctx.beginPath(); trail.slice(-40).forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.stroke();
+      drawArrow(arrow.x, arrow.y, Math.atan2(arrow.vy, arrow.vx));
+      const top = -offY / scale;
+      if (arrow.y < top - 10) { // above the top of the screen: show where it is
+        ctx.fillStyle = '#ffb627'; ctx.font = `bold ${px(14)}px system-ui`; ctx.textAlign = 'center';
+        const y0 = top + px(50);
+        ctx.beginPath(); ctx.moveTo(arrow.x, y0); ctx.lineTo(arrow.x - px(8), y0 + px(14)); ctx.lineTo(arrow.x + px(8), y0 + px(14)); ctx.fill();
+        ctx.fillText(Math.round((top - arrow.y) / 10) + ' m', arrow.x, y0 + px(30));
+      }
+    }
+    ctx.textAlign = 'center';
+    for (const p of popups) {
+      ctx.globalAlpha = Math.min(1, 2 * (1.4 - p.t));
+      ctx.font = `900 ${px(p.gold ? 20 : 17)}px system-ui`;
+      ctx.lineWidth = px(4); ctx.strokeStyle = '#000a';
+      ctx.strokeText(p.text, p.x, p.y - p.t * 40);
+      ctx.fillStyle = p.gold ? '#ffd23f' : '#fff';
+      ctx.fillText(p.text, p.x, p.y - p.t * 40);
+    }
+    ctx.globalAlpha = 1;
+
+    // Screen overlays
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawOffscreen(me, 'You', '#d62a2a');
+    drawOffscreen(dummy, 'Dummy', '#2a62d6');
+    drawMini();
+
+    requestAnimationFrame(frame);
+  }
+
+  resize();
+  newRound();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

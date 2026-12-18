@@ -11,16 +11,15 @@ const { makeCode } = require('./room');
 
 // Every game: its Room class lives in server/games/<slug>/game.js, its pages in public/<slug>/.
 const GAMES = {
-  zinger: require('./games/zinger/game').Room,
-  undercover: require('./games/undercover/game').Room,
   sketchy: require('./games/sketchy/game').Room,
   soccer: require('./games/soccer/game').Room,
-  golf: require('./games/golf/game').Room,
   pong: require('./games/pong/game').Room,
-  turkey: require('./games/turkey/game').Room,
-  prophunt: require('./games/prophunt/game').Room
+  wheel: require('./games/wheel/game').Room,
+  firstlast: require('./games/firstlast/game').Room,
+  ctf: require('./games/ctf/game').Room,
+  flipcup: require('./games/flipcup/game').Room,
+  bowfight: require('./games/bowfight/game').Room
 };
-const DEFAULT_GAME = 'zinger'; // older Zinger pages create rooms without naming a game
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
@@ -102,7 +101,7 @@ function createServer() {
   });
   app.get('/host', (_req, res) => res.redirect(302, '/'));
 
-  // / is the games menu (public/index.html); each game lives in its own folder (public/zinger/…).
+  // / is the games menu (public/index.html); each game lives in its own folder (public/sketchy/…).
   app.use(express.static(PUBLIC_DIR, { extensions: ['html'], setHeaders: noCache }));
 
   // ---------- sockets ----------
@@ -117,7 +116,7 @@ function createServer() {
     socket.on('host:create', (payload, cb) => {
       if (socket.data.role) return reply(cb, { ok: false, error: 'Already in a room.' });
       if (rooms.size >= MAX_ROOMS) return reply(cb, { ok: false, error: 'Server is busy, try again soon.' });
-      const RoomClass = GAMES[payload?.game ?? DEFAULT_GAME];
+      const RoomClass = GAMES[payload?.game];
       if (!RoomClass) return reply(cb, { ok: false, error: 'Unknown game.' });
       const room = new RoomClass(makeCode(rooms), emit);
       rooms.set(room.code, room);
@@ -131,7 +130,7 @@ function createServer() {
     socket.on('host:resume', (payload, cb) => {
       const room = rooms.get(String(payload?.code || '').toUpperCase());
       if (!room || room.hostToken !== payload?.hostToken) return reply(cb, { ok: false });
-      if (room.game !== (payload?.game ?? DEFAULT_GAME)) return reply(cb, { ok: false });
+      if (room.game !== payload?.game) return reply(cb, { ok: false });
       room.hostSocketId = socket.id;
       socket.data = { role: 'host', code: room.code };
       room.touch();
@@ -173,6 +172,13 @@ function createServer() {
     socket.on('game:settings', (payload, cb) => {
       const room = canControl();
       reply(cb, { ok: Boolean(room?.updateSettings(payload)) });
+    });
+
+    // Game-specific controls from the host screen or the VIP (e.g. spinning the wheel on the TV).
+    socket.on('game:action', (payload, cb) => {
+      const room = canControl();
+      const result = room?.controlAction(payload, socket.data.role === 'host');
+      reply(cb, result && typeof result === 'object' ? result : { ok: Boolean(result) });
     });
 
     socket.on('game:again', (_p, cb) => {

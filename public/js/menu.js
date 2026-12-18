@@ -2,27 +2,9 @@
 (() => {
   const GAMES = [
     {
-      slug: 'zinger',
-      name: 'Zinger!',
-      tagline: 'Answer silly prompts, go head-to-head, and let the room vote for the funniest comeback.',
-      players: '3–12 players',
-      length: '15–25 min',
-      color: '#ffb627',
-      emoji: '⚡'
-    },
-    {
-      slug: 'undercover',
-      name: 'Undercover',
-      tagline: 'Everyone shares a secret word except one player. Give one-word clues and vote out the odd one out.',
-      players: '3–12 players',
-      length: '5–15 min',
-      color: '#4cc9f0',
-      emoji: '🕵️'
-    },
-    {
       slug: 'sketchy',
       name: 'Sketchy',
-      tagline: 'One player draws a secret word on their phone, live on the big screen. Everyone else races to guess it.',
+      tagline: 'Everyone writes 2 things to draw. Then take turns drawing one on your phone, live on the big screen, while everyone else races to guess it.',
       players: '2–12 players',
       length: '10–25 min',
       color: '#3ddc97',
@@ -38,15 +20,6 @@
       emoji: '⚽'
     },
     {
-      slug: 'golf',
-      name: 'Mini Golf',
-      tagline: 'Five holes of walls, bumpers and sand. Aim and putt from your phone, knock other balls away, and finish with the fewest strokes.',
-      players: '1–12 players',
-      length: '10–25 min',
-      color: '#f9f871',
-      emoji: '⛳'
-    },
-    {
       slug: 'pong',
       name: 'Beer Pong',
       tagline: 'Red vs Blue, one waste basket, and a ticking clock. Pull back and throw on your phone, and read the wind, because it changes every throw.',
@@ -56,22 +29,49 @@
       emoji: '🏓'
     },
     {
-      slug: 'turkey',
-      name: 'Turkey Hunt',
-      tagline: 'A pixelated first-person chase round a farm maze. Pilgrims hunt two very fast turkeys that can jump and boost, and the turkeys have to survive the clock.',
-      players: '2–14 players',
-      length: '2–5 min',
-      color: '#f08a24',
-      emoji: '🦃'
+      slug: 'wheel',
+      name: 'Wheel of Truth or Dare',
+      tagline: 'Everyone writes 2 truths and 2 dares, and they all go on one big wheel. Take turns spinning: whatever it lands on is yours, then it comes off the wheel.',
+      players: '2–12 players',
+      length: '15–40 min',
+      color: '#c77dff',
+      emoji: '🎡'
     },
     {
-      slug: 'prophunt',
-      name: 'Prop Hunt',
-      tagline: '3D hide-and-seek. Props disguise themselves as furniture and turn into whatever they point at. Hunters get limited ammo, and only real players bleed.',
+      slug: 'firstlast',
+      name: 'First and Last',
+      tagline: 'Everyone writes a “first person to ___ gives out a drink” and a “last person to ___ takes a drink”. They go round one phone at a time: read it out, race, tap Next.',
       players: '2–12 players',
-      length: '3–6 min',
-      color: '#5dd6c0',
-      emoji: '🪑'
+      length: '10–30 min',
+      color: '#ffb627',
+      emoji: '🍻'
+    },
+    {
+      slug: 'flipcup',
+      name: 'Flip Cup',
+      tagline: 'Red vs Blue relay. Flick up on your phone to flip the cup face down, 3 times, then tag your next teammate. Same spot, same wind. First team through wins.',
+      players: '2–12 players',
+      length: '3–10 min',
+      color: '#ff4d55',
+      emoji: '🥤'
+    },
+    {
+      slug: 'bowfight',
+      name: 'Bow Fight',
+      tagline: 'Red vs Blue archers with a mountain in between. Each turn, walk or line up a shot on your phone (your team sees your arc), then every arrow flies at once. Last team standing wins.',
+      players: '2–12 players',
+      length: '10–20 min',
+      color: '#ffb627',
+      emoji: '🏹'
+    },
+    {
+      slug: 'ctf',
+      name: 'Capture The Flag',
+      tagline: 'Red vs Blue, top down. Draw your path on your phone, then everyone moves at once. Get tagged on their side and you’re in jail. Bring their flag home to win.',
+      players: '2–12 players',
+      length: '10–20 min',
+      color: '#7bf1a8',
+      emoji: '🚩'
     }
   ];
 

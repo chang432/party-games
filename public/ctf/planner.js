@@ -1,0 +1,138 @@
+/* Capture The Flag: the phone's planning tools, shared by the real game (play.js) and solo
+   practice (solo.js).
+   - createScroller: the field fills the screen's height and scrolls sideways, with a bar at the
+     bottom to scrub across the map.
+   - createPlanner: draw a path from your circle (Move), or stay put and aim your arms (Reach).
+   - controls: the meter, mode switch and Clear / Stay put / Lock in buttons. */
+window.CtfPlanner = (() => {
+  const F = window.CTF;
+
+  function createScroller(field) {
+    const viewport = h('div', { class: 'ctf-scroll' }, field.canvas);
+    const thumb = h('div', { class: 'ctf-bar-thumb' });
+    const bar = h('div', { class: 'ctf-bar', 'aria-label': 'Scroll the map' }, thumb);
+    const el = h('div', { class: 'ctf-scroller' }, viewport, bar);
+
+    function sync() {
+      const total = viewport.scrollWidth;
+      const max = total - viewport.clientWidth;
+      bar.classList.toggle('off', max <= 1);
+      thumb.style.width = `${Math.min(100, (viewport.clientWidth / Math.max(1, total)) * 100)}%`;
+      thumb.style.left = `${(viewport.scrollLeft / Math.max(1, total)) * 100}%`;
+    }
+    viewport.addEventListener('scroll', sync, { passive: true });
+
+    // Drag (or tap) anywhere on the bar: the thumb's centre follows the finger.
+    let dragging = false;
+    const jump = (e) => {
+      const r = bar.getBoundingClientRect();
+      const frac = (e.clientX - r.left) / r.width;
+      viewport.scrollLeft = frac * viewport.scrollWidth - viewport.clientWidth / 2;
+    };
+    bar.addEventListener('pointerdown', (e) => { dragging = true; bar.setPointerCapture?.(e.pointerId); jump(e); e.preventDefault(); });
+    bar.addEventListener('pointermove', (e) => { if (dragging) jump(e); });
+    for (const ev of ['pointerup', 'pointercancel']) bar.addEventListener(ev, () => { dragging = false; });
+
+    /** Fill `height` CSS pixels; the width follows the field's shape (and scrolls). With
+        whole = true, zoom out instead so the whole map fits on screen (no scrolling). */
+    function fit(height, whole = false) {
+      field.fit(viewport.clientWidth || el.clientWidth || window.innerWidth, Math.max(200, height), { fillHeight: !whole });
+      if (whole) viewport.scrollLeft = 0;
+      el.classList.toggle('whole', whole);
+      sync();
+    }
+
+    /** Scroll so a field point is in the middle of the screen. */
+    function centerOn(x, y) {
+      const c = field.toCss(x, y);
+      viewport.scrollLeft = c.left - viewport.clientWidth / 2;
+      sync();
+    }
+
+    return { el, bar, fit, centerOn, sync };
+  }
+
+  /**
+   * getMe() → the circle being planned for ({ x, y }), or null when drawing isn't allowed.
+   * onChange() is called whenever the draft path or arm changes; onWarn(text) for mistakes.
+   */
+  function createPlanner(field, { getMe, onChange, onWarn }) {
+    let mode = 'move';
+    let draft = null; // [[x, y], …]
+    let raw = [];
+    let arm = null; // [x, y]
+    let drawing = false;
+
+    function pointer(e) {
+      const me = getMe();
+      if (!me) return;
+      const at = field.toField(e.clientX, e.clientY);
+      if (e.type === 'pointerdown') {
+        if (mode === 'move' && Math.hypot(at.x - me.x, at.y - me.y) > F.START_SLOP) {
+          onWarn?.('Start drawing on the circle with the white ring.');
+          return;
+        }
+        drawing = true;
+        field.canvas.setPointerCapture?.(e.pointerId);
+        raw = [];
+      } else if (!drawing) return;
+      if (e.type === 'pointerup' || e.type === 'pointercancel') drawing = false;
+
+      if (mode === 'reach') {
+        // Aim from your circle towards your finger, wherever you touch.
+        if (Math.hypot(at.x - me.x, at.y - me.y) > F.R * 0.5) {
+          const end = F.sanitizeArm(at, me);
+          arm = end ? [end.x, end.y] : arm;
+        }
+      } else {
+        if (e.type !== 'pointerup' && e.type !== 'pointercancel') raw.push([at.x, at.y]);
+        const pts = F.sanitizePath(raw, me);
+        draft = pts ? pts.map((p) => [p.x, p.y]) : null;
+      }
+      onChange?.();
+      e.preventDefault();
+    }
+    for (const ev of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) field.canvas.addEventListener(ev, pointer);
+
+    function reset() { draft = null; raw = []; arm = null; drawing = false; }
+
+    return {
+      get mode() { return mode; },
+      setMode(m) { if (m !== mode) { mode = m; reset(); onChange?.(); } },
+      reset() { reset(); mode = 'move'; },
+      clear() { reset(); },
+      get draft() { return mode === 'move' ? draft : null; },
+      get arm() { return mode === 'reach' ? arm : null; },
+      pct() { return draft ? Math.round((F.pathLength(draft.map(([x, y]) => ({ x, y }))) / F.MAX_PATH) * 100) : 0; },
+      ready() { return mode === 'reach' ? Boolean(arm) : Boolean(draft && draft.length > 1); },
+      payload() { return mode === 'reach' ? { stay: true, arm } : { path: draft }; }
+    };
+  }
+
+  /** The planning controls. lock(payload) sends a move; refresh() re-renders them. */
+  function controls(planner, { color, hint, lock, refresh, onClear }) {
+    const reach = planner.mode === 'reach';
+    const pct = planner.pct();
+    const modeBtn = (m, label) => h('button', {
+      class: `ctf-mode${planner.mode === m ? ' on' : ''}`, type: 'button', text: label,
+      onclick: () => { planner.setMode(m); refresh(); }
+    });
+    return h('div', { id: 'ctf-controls', class: 'ctf-controls' },
+      h('div', { class: 'ctf-modes' }, modeBtn('move', '✏️ Move'), modeBtn('reach', '🙌 Stay & reach')),
+      reach
+        ? h('div', { class: 'ctf-meter' }, h('div', { class: 'ctf-meter-fill', style: { width: planner.arm ? '100%' : '0%', '--c': color } }),
+          h('span', { text: planner.arm ? 'Arms out! Tags anyone who touches them' : 'Drag to aim your arms' }))
+        : h('div', { class: 'ctf-meter' }, h('div', { class: 'ctf-meter-fill', style: { width: `${pct}%`, '--c': color } }),
+          h('span', { text: planner.draft ? `${pct}% of your move` : 'Draw a path from your circle' })),
+      h('div', { id: 'ctf-hint', class: 'ctf-hint', text: reach ? 'You stay put. Arms only tag on your own half.' : hint }),
+      h('div', { class: 'ctf-btns' },
+        h('button', {
+          class: 'btn ghost', text: 'Clear', disabled: !planner.ready(),
+          onclick: () => { planner.clear(); onClear?.(); refresh(); }
+        }),
+        h('button', { class: 'btn ghost', text: 'Stay put', onclick: () => { planner.reset(); lock({ stay: true }); } }),
+        h('button', { class: 'btn', text: 'Lock in', disabled: !planner.ready(), onclick: () => lock(planner.payload()) })));
+  }
+
+  return { createScroller, createPlanner, controls };
+})();

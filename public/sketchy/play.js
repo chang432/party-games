@@ -1,9 +1,10 @@
-/* Sketchy — phone controller: pick a word and draw it, or watch and guess. */
+/* Sketchy — phone controller: write prompts, pick one and draw it, or watch and guess. */
 (() => {
   const socket = io();
   const app = $('#app');
   const STORE_KEY = 'sketchy-player';
   const NAME_KEY = 'party-name';
+  const DRAFT_KEY = 'sketchy-draft';
   const sketch = Sketchy.createSketch(); // one canvas element, kept across re-renders
   connectionBanner(socket);
 
@@ -177,6 +178,64 @@
         h('button', { class: 'btn ghost block', text: 'Leave room', onclick: leave }));
   }
 
+  // Drafts survive a refresh or a screen lock mid-word.
+  const draftKey = (s) => `${DRAFT_KEY}:${s.code}:${s.me.id}`;
+  function loadDraft(s) {
+    try { return JSON.parse(sessionStorage.getItem(draftKey(s)) || 'null') || []; } catch { return []; }
+  }
+
+  const PLACEHOLDERS = ['e.g. a cat on a skateboard', 'e.g. haunted house'];
+  function writeScreen(s) {
+    const draft = s.me.submitted ?? loadDraft(s);
+    const error = h('div', { class: 'error', hidden: true });
+    const inputs = Array.from({ length: s.promptsEach }, (_, i) => h('input', {
+      maxLength: s.maxPrompt, autocomplete: 'off', spellcheck: 'false', enterkeyhint: i === s.promptsEach - 1 ? 'send' : 'next',
+      placeholder: PLACEHOLDERS[i % PLACEHOLDERS.length], value: draft[i] ?? '',
+      oninput: () => sessionStorage.setItem(draftKey(s), JSON.stringify(inputs.map((x) => x.value)))
+    }));
+    const btn = h('button', { class: 'btn block', type: 'submit', text: 'Send them in' });
+    return h('form', {
+      class: 'screen enter sk-write',
+      onsubmit: (e) => {
+        e.preventDefault();
+        const empty = inputs.find((x) => !x.value.trim());
+        if (empty) {
+          error.hidden = false;
+          error.textContent = `Fill in all ${s.promptsEach}.`;
+          empty.focus();
+          return;
+        }
+        btn.disabled = true;
+        socket.emit('player:prompts', { prompts: inputs.map((x) => x.value) }, (res) => {
+          btn.disabled = false;
+          if (!res?.ok) { error.hidden = false; error.textContent = res?.error || 'Could not send that.'; }
+        });
+      }
+    },
+      h('div', { class: 'step', text: 'Before we draw' }),
+      h('h2', { text: `Write ${s.promptsEach} things to draw` }),
+      h('p', { class: 'muted', text: 'Other players will have to draw them. You can’t guess your own!' }),
+      error,
+      inputs.map((input, i) => h('div', { class: 'field' }, h('label', { text: `Prompt ${i + 1}` }), input)),
+      btn
+    );
+  }
+
+  const waitingLine = (waitingOn) => (waitingOn.length ? `Waiting for ${waitingOn.map((p) => p.name).join(', ')}…` : 'Starting…');
+  function submittedScreen(s) {
+    const waitingOn = s.players.filter((p) => p.writing && !p.submitted);
+    return screen(
+      h('div', { class: 'big-emoji', text: '✅' }),
+      h('h2', { class: 'center', text: 'Got them!' }),
+      h('p', { class: 'center muted', id: 'sk-waiting', text: waitingLine(waitingOn) }),
+      h('button', { class: 'btn ghost block', text: '✏️ Edit mine', onclick: () => socket.emit('player:edit') }),
+      s.me.vip && waitingOn.length > 0 && s.submittedCount >= s.minPlayers && h('button', {
+        class: 'btn ghost block', text: 'Start without them',
+        onclick: () => socket.emit('game:action', { type: 'startDrawing' })
+      })
+    );
+  }
+
   function chooseScreen(s) {
     let sent = false;
     const buttons = s.choices.map((w, i) => h('button', {
@@ -190,7 +249,7 @@
     }));
     return screen(
       h('div', { class: 'step', text: 'Your turn to draw!' }),
-      h('h2', { text: 'Pick a word' }),
+      h('h2', { text: 'Pick something to draw' }),
       h('div', { class: 'stagger', style: { display: 'flex', 'flex-direction': 'column', gap: '0.8rem' } }, buttons),
       h('p', { class: 'muted', text: 'If you don’t pick, one is chosen for you.' })
     );
@@ -258,6 +317,16 @@
     );
   }
 
+  function authorScreen(s) {
+    sketch.canvas.classList.remove('drawable');
+    return h('main', { class: 'screen sk-draw-screen' },
+      h('div', { class: 'sk-word-line' }, 'Your prompt: ', h('b', { text: s.word })),
+      h('div', { class: 'sk-canvas-wrap sk-mini' }, sketch.canvas),
+      h('p', { class: 'center muted', text: 'You wrote this one, so sit back and watch them draw it!' }),
+      feedList(s)
+    );
+  }
+
   function flash(el, text, kind) {
     el.hidden = false;
     el.className = `sk-guess-status ${kind}`;
@@ -272,6 +341,9 @@
     return screen(
       h('div', { class: 'step center', text: t.word ? 'The word was' : 'Turn skipped' }),
       t.word && h('div', { class: 'card uc-word-card' }, h('div', { class: 'uc-word', text: t.word })),
+      t.word && t.authorIds?.length > 0 && h('p', { class: 'center muted', text: t.authorIds.includes(s.me.id)
+        ? 'That was your prompt!'
+        : `Written by ${t.authorIds.map((id) => s.players.find((p) => p.id === id)?.name ?? '???').join(' & ')}` }),
       h('div', { class: 'points-pop', text: mine ? `+${fmt(mine)}` : '' }),
       !mine && h('p', { class: 'center muted', text: t.drawerId === s.me.id ? 'Nobody got it this time.' : 'Better luck next turn!' })
     );
@@ -305,12 +377,25 @@
         key = `lobby:${s.players.filter((p) => p.connected).length}:${s.me.vip}:${s.settings.rounds}`;
         build = () => lobbyScreen(s);
         break;
+      case 'writing':
+        if (s.me.submitted) {
+          key = `writing:done:${s.me.vip && s.submittedCount >= s.minPlayers}`;
+          build = () => submittedScreen(s);
+        } else if (s.players.find((p) => p.id === s.me.id)?.writing) {
+          key = 'writing:form';
+          build = () => writeScreen(s);
+        } else {
+          key = 'writing:watch';
+          build = () => waiting('✍️', 'Everyone is writing prompts…', 'Hang tight.');
+        }
+        break;
       case 'choosing':
         key = `choose:${s.turnNumber}:${s.me.isDrawer}`;
         build = () => (s.me.isDrawer ? chooseScreen(s) : waiting('🤔', `${drawer?.name ?? 'Someone'} is choosing a word…`, 'Get ready to guess!'));
         break;
       case 'drawing':
         if (s.me.isDrawer) { key = `draw:${s.turnNumber}:me`; build = () => drawScreen(s); }
+        else if (s.me.isAuthor) { key = `draw:${s.turnNumber}:author`; build = () => authorScreen(s); }
         else if (s.me.guessed) { key = `draw:${s.turnNumber}:got`; build = () => gotItScreen(s); }
         else { key = `draw:${s.turnNumber}:guess`; build = () => guessScreen(s); }
         break;
@@ -335,6 +420,10 @@
     } else {
       // Same screen: update the live bits in place so typing and drawing are never interrupted.
       app.querySelector('.phone-top')?.replaceWith(header(s));
+      if (s.phase === 'writing' && s.me.submitted) {
+        const el = $('#sk-waiting');
+        if (el) el.textContent = waitingLine(s.players.filter((p) => p.writing && !p.submitted));
+      }
       if (s.phase === 'drawing') {
         if (s.mask) $('#sk-mask')?.replaceChildren(maskText(s.mask));
         $('#sk-feed')?.replaceWith(feedList(s));

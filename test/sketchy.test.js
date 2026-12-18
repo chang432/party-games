@@ -18,12 +18,76 @@ function setup(names = ['a', 'b', 'c'], { rounds = 1 } = {}) {
   });
   room.updateSettings({ rounds });
   assert.ok(room.start());
+  writeAll(room, players);
   const drawer = room.drawer;
   const guessers = players.filter((p) => p !== drawer);
   return { room, players, drawer, guessers, sent };
 }
 
+function writeAll(room, players) {
+  assert.equal(room.phase, 'writing');
+  for (const p of players) assert.ok(room.submitPrompts(p, { prompts: [`${p.name} thing one`, `${p.name} thing two`] }).ok);
+}
+
 const stroke = (s, pts) => ({ s, c: PALETTE[0], w: SIZES[1], p: pts });
+
+test('writing: everyone writes 2 prompts, then drawers pick from prompts they didn’t write', () => {
+  const room = new Room('TEST', () => {});
+  const players = ['a', 'b', 'c'].map((n) => { const { player } = room.join(n); room.attach(player, `sock-${n}`); return player; });
+  assert.ok(room.start());
+  assert.equal(room.phase, 'writing');
+  const [a, b, c] = players;
+  assert.equal(room.submitPrompts(a, { prompts: ['cat'] }).ok, false, 'needs 2');
+  assert.equal(room.submitPrompts(a, { prompts: ['cat', '!!'] }).ok, false, 'needs letters');
+  assert.equal(room.submitPrompts(a, { prompts: ['cat', 'CAT'] }).ok, false, 'must differ');
+  assert.ok(room.submitPrompts(a, { prompts: ['Cat', 'robot dog'] }).ok);
+  assert.ok(room.unsubmitPrompts(a), 'can edit');
+  assert.ok(room.submitPrompts(a, { prompts: ['Cat', 'robot dog'] }).ok);
+  assert.ok(room.submitPrompts(b, { prompts: ['cat', 'volcano'] }).ok, 'duplicates across players are merged');
+  assert.equal(room.phase, 'writing', 'waits for everyone');
+  assert.equal(room.hostView().submittedCount, 2);
+  assert.ok(!JSON.stringify(room.hostView()).includes('volcano'), 'prompts are secret');
+  assert.ok(room.submitPrompts(c, { prompts: ['pizza', 'rocket'] }).ok);
+  assert.equal(room.phase, 'choosing');
+  assert.equal(room.prompts.length, 5);
+  assert.deepEqual(room.prompts.find((p) => p.text === 'Cat').authorIds, [a.id, b.id]);
+
+  const drawer = room.drawer;
+  const mine = new Set(room.submissions.get(drawer.id).map(normGuess));
+  const choices = room.playerView(drawer).choices;
+  assert.ok(choices.length >= 1 && choices.every((w) => !mine.has(normGuess(w))), 'never your own prompt');
+  room.destroy();
+});
+
+test('the prompt’s author sees the word, can’t guess it and isn’t waited on', () => {
+  const { room, drawer, guessers } = setup(['a', 'b', 'c']);
+  const [author, other] = guessers;
+  const i = room.turn.choices.findIndex((c) => c.authorIds.includes(author.id));
+  assert.ok(i >= 0);
+  room.chooseWord(drawer, i);
+  const word = room.turn.word;
+  assert.equal(room.playerView(author).me.isAuthor, true);
+  assert.equal(room.playerView(author).word, word);
+  assert.equal(room.playerView(other).word, null);
+  assert.equal(room.guess(author, word).error, 'You wrote this one!');
+  assert.equal(room.guess(other, word).result, 'correct');
+  assert.equal(room.phase, 'turnEnd', 'ends once every non-author has it');
+  assert.deepEqual(room.lastTurn.authorIds, [author.id]);
+  room.destroy();
+});
+
+test('once the players’ prompts run out, built-in words fill in', () => {
+  const { room } = setup(['a', 'b'], { rounds: 3 });
+  let fallback = 0;
+  while (room.phase !== 'end') {
+    if (room.turn.choices.every((c) => c.authorIds.length === 0)) fallback++;
+    room.chooseWord(room.drawer, 0);
+    room.endTurn('time');
+    room.nextTurn();
+  }
+  assert.ok(fallback >= 2, 'each player only has 2 prompts from the other to draw');
+  room.destroy();
+});
 
 test('helpers: guesses ignore case, spaces and accents; close = one letter off', () => {
   assert.equal(normGuess('  Hot-Dog '), 'hotdog');
@@ -33,7 +97,7 @@ test('helpers: guesses ignore case, spaces and accents; close = one letter off',
   assert.equal(levenshtein('banana', 'cabana'), 2);
 });
 
-test('the drawer chooses from 3 words; only they see the choices and the word', () => {
+test('the drawer chooses from 3 prompts; only they see the choices and the word', () => {
   const { room, drawer, guessers } = setup();
   assert.equal(room.phase, 'choosing');
   const dv = room.playerView(drawer);
@@ -44,7 +108,8 @@ test('the drawer chooses from 3 words; only they see the choices and the word', 
   assert.equal(room.phase, 'drawing');
   assert.equal(room.turn.word, dv.choices[1]);
   assert.equal(room.playerView(drawer).word, room.turn.word);
-  assert.equal(room.playerView(guessers[0]).word, null);
+  const nonAuthor = guessers.find((g) => !room.turn.authorIds.includes(g.id));
+  assert.equal(room.playerView(nonAuthor).word, null);
   assert.equal(room.hostView().word, undefined);
   assert.equal(room.hostView().mask.join('').replace(/[^_]/g, '').length > 0, true, 'host sees blanks');
   assert.ok(!JSON.stringify(room.hostView()).includes(`"${room.turn.word}"`), 'word not leaked to the TV');
@@ -55,6 +120,7 @@ test('guessing: wrong guesses go to the feed, close ones stay private, right one
   const { room, drawer, guessers } = setup(['a', 'b', 'c', 'd']);
   room.chooseWord(drawer, 0);
   room.turn.word = 'pineapple'; // fixed word for the test
+  room.turn.authorIds = []; // …that none of the guessers wrote
   const [g1, g2, g3] = guessers;
 
   assert.deepEqual(room.guess(drawer, 'pineapple'), { ok: false, error: 'You’re the one drawing!' });
@@ -151,6 +217,7 @@ test('everyone draws once per round; drawers who left are skipped; then the game
   // Skip a drawer who disconnected.
   room.backToLobby();
   room.start();
+  writeAll(room, players);
   const order = room.seating;
   room.detach(players.find((p) => p.id === order[1]), `sock-${players.find((p) => p.id === order[1]).name.toLowerCase()}`);
   room.chooseWord(room.drawer, 0);
@@ -214,17 +281,20 @@ test('over sockets: strokes reach the TV live, a late TV gets the whole canvas, 
   assert.ok((await call(host, 'game:settings', { rounds: 1 })).ok);
 
   const bots = [];
-  for (const name of ['ann', 'bob', 'cat']) {
+  for (const name of ['ann', 'bob', 'cat', 'dan']) {
     const b = open();
     b.on('state', (s) => { b.lastState = s; });
     assert.ok((await call(b, 'player:join', { code: created.code, name, game: 'sketchy' })).ok);
     bots.push(b);
   }
-  const choosing = waitFor(host, (s) => s.phase === 'choosing');
+  const writing = waitFor(host, (s) => s.phase === 'writing');
   assert.ok((await call(host, 'game:start')).ok);
+  await writing;
+  const choosing = waitFor(host, (s) => s.phase === 'choosing');
+  for (const [i, b] of bots.entries()) assert.ok((await call(b, 'player:prompts', { prompts: [`giraffe ${i}`, `castle ${i}`] })).ok);
   const st = await choosing;
   const drawerBot = bots.find((b) => b.lastState.me.id === st.drawerId);
-  const guessBots = bots.filter((b) => b !== drawerBot);
+  let guessBots = bots.filter((b) => b !== drawerBot);
   // At 1% timer speed the word may get auto-picked before we choose; either way we end up drawing.
   await waitFor(drawerBot, (s) => s.choices?.length === 3 || s.phase === 'drawing');
   if (drawerBot.lastState.phase === 'choosing') await call(drawerBot, 'player:choose', { index: 0 });
@@ -234,6 +304,10 @@ test('over sockets: strokes reach the TV live, a late TV gets the whole canvas, 
   const room = ctx.rooms.get(created.code);
   room.turn.duration = 60000;
   room.setTimer(60000, () => room.endTurn('time'));
+  // Whoever wrote the prompt can't guess it.
+  const author = guessBots.find((b) => room.turn.authorIds.includes(b.lastState.me.id));
+  assert.equal((await call(author, 'player:guess', { text: word })).error, 'You wrote this one!');
+  guessBots = guessBots.filter((b) => b !== author);
 
   const live = waitFor(host, (m) => m.ops.length === 1, 'draw');
   drawerBot.emit('player:draw', { ops: [stroke(1, [100, 100, 200, 200])] });

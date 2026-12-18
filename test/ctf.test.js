@@ -1,0 +1,289 @@
+'use strict';
+
+process.env.TIME_SCALE = '0.01'; // must be set before the game modules load
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { io: connect } = require('socket.io-client');
+const { createServer } = require('../server/index');
+const { Room } = require('../server/games/ctf/game');
+const F = require('../public/ctf/field');
+
+/** A path from (x, y) through the given points (already in field units). */
+const path = (from, ...pts) => F.sanitizePath([[from.x, from.y], ...pts], from);
+const noFlags = () => ({ L: { carrier: null }, R: { carrier: null } });
+/** Run a room's pending timer now (and cancel the real one, so it can't fire again later). */
+const fireTimer = (room) => { const t = room.timer; const fn = t._onTimeout; clearTimeout(t); fn.call(t); };
+
+test('field: split down the middle; flags at the back of each half, centred; jails on the side line', () => {
+  assert.ok(F.W / F.H > 0.85 && F.W / F.H < 1, 'about 2 × (9:19.5)');
+  assert.equal(F.MID, F.W / 2);
+  for (const t of F.TEAMS) {
+    assert.equal(F.sideOf(F.FLAG_HOME[t].x), t);
+    assert.equal(F.FLAG_HOME[t].y, F.H / 2, 'flag centred along the half');
+    assert.ok(Math.abs(F.FLAG_HOME[t].x - F.MID) > F.MID * 0.8, 'flag near the back line');
+    assert.equal(F.sideOf(F.JAILS[t].x + F.JAIL / 2), t, 'jail on its own half');
+    assert.equal(F.JAILS[t].y, 0, 'jail against the side line');
+    for (const spot of F.spawnSpots(t, 6)) {
+      assert.equal(F.sideOf(spot.x), t);
+      assert.ok(!F.circleTouchesRect(spot, F.R, F.JAILS[t]), 'nobody starts in a jail');
+      assert.ok(Math.hypot(spot.x - F.FLAG_HOME[t].x, spot.y - F.FLAG_HOME[t].y) > F.R * 4, 'nor on the flag');
+    }
+  }
+});
+
+test('paths: start on your circle, stay on the field, capped at the same length for everyone', () => {
+  const from = { x: 100, y: 400 };
+  assert.equal(F.sanitizePath([[300, 300], [310, 310]], from), null, 'must start near your circle');
+  const long = path(from, [100, 100], [700, 100], [700, 800]);
+  assert.ok(Math.abs(F.pathLength(long) - F.MAX_PATH) < 0.5, 'cut at MAX_PATH');
+  const off = path({ x: 30, y: 30 }, [-50, -50]);
+  assert.ok(off.every((p) => p.x >= F.R && p.y >= F.R), 'clamped to the field');
+  const curvy = path(from, [130, 380], [160, 400], [190, 380]);
+  assert.equal(curvy.length, 4, 'non-straight paths keep their bends');
+});
+
+test('everyone moves at the same speed, at the same time', () => {
+  const a = { id: 'a', team: 'L', x: 100, y: 100 };
+  const b = { id: 'b', team: 'L', x: 100, y: 300 };
+  a.path = path(a, [100 + 200, 100]);
+  b.path = path(b, [100 + 60, 300], [100 + 60, 300 + 60], [100, 300 + 60]);
+  const r = F.simulate([a, b], noFlags());
+  const step = F.SPEED / F.FPS;
+  const f5 = r.frames[5].p;
+  assert.ok(Math.abs(f5[0][0] - (100 + 5 * step)) <= 1, 'a moved 5 steps');
+  // b turned a corner but still covered the same distance along its path.
+  const bAt = F.pointAt(b.path, 5 * step);
+  assert.ok(Math.abs(f5[1][0] - bAt.x) <= 1 && Math.abs(f5[1][1] - bAt.y) <= 1);
+});
+
+test('tags: only in the other half, by an opponent standing in their own half', () => {
+  // Red runner crosses into Blue's half and meets a Blue defender.
+  const red = { id: 'r', team: 'L', x: F.MID - 60, y: 300 };
+  red.path = path(red, [F.MID + 120, 300]);
+  const blue = { id: 'b', team: 'R', x: F.MID + 80, y: 300, path: null };
+  const r = F.simulate([red, blue], noFlags());
+  const tag = r.events.find((e) => e.type === 'tag');
+  assert.deepEqual([tag.who, tag.by], ['r', 'b']);
+  const out = r.players.find((p) => p.id === 'r');
+  assert.ok(out.jailed);
+  assert.ok(F.circleTouchesRect(out, 1, F.JAILS.R), 'sent to Blue’s jail');
+  assert.ok(!r.players.find((p) => p.id === 'b').jailed);
+
+  // On your own half you're safe, even touching an opponent.
+  const red2 = { id: 'r', team: 'L', x: 100, y: 300 };
+  red2.path = path(red2, [250, 300]);
+  const blue2 = { id: 'b', team: 'R', x: 200, y: 300, path: null };
+  // Here it's Blue who is across the line, so Blue is the one who gets tagged.
+  const r2 = F.simulate([red2, blue2], noFlags());
+  assert.deepEqual(r2.events.map((e) => [e.type, e.who, e.by]), [['tag', 'b', 'r']]);
+  assert.ok(!r2.players.find((p) => p.id === 'r').jailed, 'Red is safe on its own half');
+});
+
+test('jail: a teammate touching the jail frees everyone in it; they respawn on their side', () => {
+  const jail = F.JAILS.R;
+  const prisoner = { id: 'p', team: 'L', ...F.jailSpot('R', 0), jailed: true };
+  const prisoner2 = { id: 'q', team: 'L', ...F.jailSpot('R', 1), jailed: true, path: [{ x: 1, y: 1 }, { x: 2, y: 2 }] };
+  const rescuer = { id: 'x', team: 'L', x: jail.x - 120, y: jail.y + jail.h / 2 };
+  rescuer.path = path(rescuer, [jail.x + 10, jail.y + jail.h / 2]);
+  const r = F.simulate([prisoner, prisoner2, rescuer], noFlags());
+  const ev = r.events.find((e) => e.type === 'rescue');
+  assert.deepEqual(ev.freed.sort(), ['p', 'q']);
+  for (const id of ['p', 'q']) {
+    const p = r.players.find((pl) => pl.id === id);
+    assert.equal(p.jailed, false);
+    assert.equal(F.sideOf(p.x), 'L', 'back on their own side');
+  }
+});
+
+test('flag: grab it, a tag sends it home, carrying it into your half wins', () => {
+  const home = F.FLAG_HOME.R;
+  const runner = { id: 'r', team: 'L', x: home.x - 30, y: home.y };
+  runner.path = path(runner, [home.x, home.y], [home.x - 150, home.y]);
+  const r = F.simulate([runner], noFlags());
+  assert.ok(r.events.some((e) => e.type === 'grab' && e.who === 'r' && e.flag === 'R'));
+  assert.equal(r.winner, null, 'the flag is at the back: one turn isn’t enough to bring it home');
+  assert.equal(r.flags.R.carrier, 'r');
+
+  // Next turn: carry it over the middle line.
+  const back = { id: 'r', team: 'L', ...r.players[0] };
+  back.path = path(back, [F.MID - 20, back.y]);
+  const rWin = F.simulate([back], r.flags);
+  assert.equal(rWin.winner, 'L');
+  assert.equal(rWin.events.at(-1).type, 'win');
+
+  // Grabbed, then tagged on the way back: the flag goes home.
+  const runner2 = { id: 'r', team: 'L', x: home.x - 60, y: home.y };
+  runner2.path = path(runner2, [home.x, home.y], [home.x - 200, home.y]);
+  const guard = { id: 'g', team: 'R', x: home.x - 120, y: home.y - 10, path: null };
+  const r2 = F.simulate([runner2, guard], noFlags());
+  assert.deepEqual(r2.events.map((e) => e.type), ['grab', 'drop', 'tag']);
+  assert.equal(r2.flags.R.carrier, null);
+  assert.equal(r2.winner, null);
+});
+
+// ---------- room ----------
+
+function setup() {
+  const room = new Room('TEST', () => {});
+  const players = ['ann', 'bob'].map((n) => {
+    const { player } = room.join(n);
+    room.attach(player, `sock-${n}`);
+    return player;
+  });
+  assert.equal(players[0].team, 'L');
+  assert.equal(players[1].team, 'R');
+  assert.ok(room.start());
+  return { room, players };
+}
+
+test('safe zones: a rectangle around each flag where nobody can be tagged', () => {
+  for (const t of F.TEAMS) {
+    assert.ok(F.isSafe(F.FLAG_HOME[t]), 'the flag is inside its safe zone');
+    assert.equal(F.sideOf(F.SAFE[t].x + F.SAFE[t].w / 2), t);
+  }
+  const z = F.SAFE.R;
+  // A Blue defender waits just outside the zone; a Red runner walks past them into the zone.
+  const guard = { id: 'b', team: 'R', x: z.x - 20, y: F.H / 2, path: null };
+  const inside = { id: 'r', team: 'L', x: z.x + 10, y: F.H / 2 + 20 };
+  inside.path = path(inside, [z.x + 60, F.H / 2 + 20]);
+  assert.equal(F.simulate([inside, guard], noFlags()).events.filter((e) => e.type === 'tag').length, 0, 'safe inside, even touching');
+  // The same touch just outside the zone is a tag.
+  const outside = { id: 'r', team: 'L', x: z.x - 90, y: F.H / 2 + 20 };
+  outside.path = path(outside, [z.x - 30, F.H / 2 + 20]);
+  assert.equal(F.simulate([outside, guard], noFlags()).events.filter((e) => e.type === 'tag').length, 1);
+});
+
+test('arms: a defender who stays put can reach out and tag, only on their own half', () => {
+  // Red runner passes 50 units above a Blue defender: too far to touch, but not for an arm.
+  const run = () => {
+    const red = { id: 'r', team: 'L', x: F.MID + 20, y: 250 };
+    red.path = path(red, [F.MID + 220, 250]);
+    return red;
+  };
+  const blue = { id: 'b', team: 'R', x: F.MID + 120, y: 300, path: null };
+  assert.equal(F.simulate([run(), blue], noFlags()).events.length, 0, 'no arm: no tag');
+
+  const arm = F.sanitizeArm({ x: blue.x, y: 0 }, blue); // straight up, towards the runner's line
+  assert.ok(Math.abs(Math.hypot(arm.x - blue.x, arm.y - blue.y) - F.ARM_LEN) < 0.2, 'arm is ARM_LEN long');
+  const r = F.simulate([run(), { ...blue, arm }], noFlags());
+  assert.deepEqual(r.events.map((e) => [e.type, e.who, e.by]), [['tag', 'r', 'b']]);
+
+  // Arms pointing the wrong way don't help.
+  const down = F.sanitizeArm({ x: blue.x, y: 800 }, blue);
+  assert.equal(F.simulate([run(), { ...blue, arm: down }], noFlags()).events.length, 0);
+
+  // A player who moves can't use arms.
+  const moving = { ...blue, arm };
+  moving.path = path(moving, [moving.x + 5, moving.y + 60]);
+  assert.equal(F.simulate([run(), moving], noFlags()).events.filter((e) => e.type === 'tag').length, 0);
+
+  // Arms out on the other team's half do nothing: Blue is in Red's half here.
+  const red = { id: 'r', team: 'L', x: 200, y: 250, path: null };
+  const blueAway = { id: 'b', team: 'R', x: 260, y: 300, path: null, arm: F.sanitizeArm({ x: 200, y: 250 }, { x: 260, y: 300 }) };
+  const r2 = F.simulate([red, blueAway], noFlags());
+  assert.ok(!r2.events.some((e) => e.type === 'tag' && e.who === 'r'));
+});
+
+test('room: staying put with arms out; teammates see the arm, the replay shows it', () => {
+  const { room, players } = setup();
+  const [ann, bob] = players;
+  const at = room.pos.get(bob.id);
+  assert.ok(room.setPath(bob, { stay: true, arm: [at.x, at.y - 100] }).ok);
+  assert.ok(room.arms.has(bob.id));
+  const arm = room.playerView(bob).teamPaths[0].arm;
+  assert.ok(Math.abs(at.y - arm[1] - F.ARM_LEN) < 0.2, 'arm points up, ARM_LEN long');
+  assert.ok(room.unsetPath(bob));
+  assert.ok(!room.arms.has(bob.id), 'changing your mind takes the arm back');
+  room.setPath(bob, { stay: true, arm: [at.x, at.y - 100] });
+  room.setPath(ann, { stay: true });
+  assert.equal(room.phase, 'playing');
+  assert.deepEqual(room.hostView().replay.arms.map((a) => a.id), [bob.id]);
+  room.destroy();
+});
+
+test('room: everyone locks in a path, then the turn plays; paths stay secret from the other team', () => {
+  const { room, players } = setup();
+  const [ann, bob] = players;
+  assert.equal(room.phase, 'planning');
+  const at = room.pos.get(ann.id);
+  assert.equal(room.setPath(ann, { path: [[at.x + 300, at.y]] }).ok, false, 'must start on your circle');
+  assert.ok(room.setPath(ann, { path: [[at.x, at.y], [at.x + 40, at.y - 40], [at.x + 80, at.y]] }).ok);
+  assert.equal(room.playerView(ann).teamPaths.length, 1, 'you see your team’s paths');
+  assert.equal(room.playerView(bob).teamPaths.length, 0, 'the other team doesn’t');
+  assert.equal(JSON.stringify(room.hostView()).includes('teamPaths'), false);
+  assert.ok(room.setPath(bob, { stay: true }).ok);
+  assert.equal(room.phase, 'playing');
+  assert.ok(room.hostView().replay.frames.length > 1);
+  assert.ok(room.pos.get(ann.id).x > at.x + 70, 'moved along the path');
+  room.destroy();
+});
+
+test('room: jailed players can’t draw; a capture ends the game', () => {
+  const { room, players } = setup();
+  const [ann, bob] = players;
+  room.pos.set(ann.id, { ...F.jailSpot('R', 0), jailed: true });
+  assert.equal(room.setPath(ann, { stay: true }).ok, false);
+  // Only Bob can move, so his lock-in plays the turn.
+  const home = F.FLAG_HOME.L;
+  room.pos.set(bob.id, { x: home.x + 40, y: home.y });
+  assert.ok(room.setPath(bob, { path: [[home.x + 40, home.y], [home.x, home.y], [home.x + 200, home.y]] }).ok);
+  assert.equal(room.phase, 'playing');
+  fireTimer(room);
+  assert.equal(room.phase, 'planning', 'grabbed, not home yet');
+  const at = room.pos.get(bob.id);
+  assert.ok(room.setPath(bob, { path: [[at.x, at.y], [F.MID + 40, at.y]] }).ok);
+  assert.equal(room.phase, 'playing');
+  fireTimer(room);
+  assert.equal(room.phase, 'end');
+  assert.equal(room.winner, 'R');
+  assert.equal(room.hostView().winEvent.who, bob.id);
+  assert.equal(room.stats.get(bob.id).grabs, 1);
+  room.destroy();
+});
+
+// ---------- end to end over sockets ----------
+
+const call = (sock, event, payload) => new Promise((resolve) => sock.emit(event, payload, resolve));
+const waitFor = (sock, pred, ms = 5000) =>
+  new Promise((resolve, reject) => {
+    if (sock.lastState && pred(sock.lastState)) return resolve(sock.lastState);
+    const t = setTimeout(() => reject(new Error('timed out waiting for state')), ms);
+    const on = (s) => { if (pred(s)) { clearTimeout(t); sock.off('state', on); resolve(s); } };
+    sock.on('state', on);
+  });
+
+test('over sockets: pick teams, draw paths, play turns', async (t) => {
+  const ctx = createServer();
+  await new Promise((r) => ctx.server.listen(0, r));
+  const url = `http://localhost:${ctx.server.address().port}`;
+  const sockets = [];
+  const open = () => { const s = connect(url, { transports: ['websocket'], forceNew: true }); sockets.push(s); return s; };
+  t.after(() => { sockets.forEach((s) => s.close()); ctx.io.close(); ctx.server.close(); });
+
+  const host = open();
+  host.on('state', (s) => { host.lastState = s; });
+  const created = await call(host, 'host:create', { game: 'ctf' });
+  const bots = [];
+  for (const name of ['ann', 'bob', 'cat']) {
+    const b = open();
+    b.on('state', (s) => { b.lastState = s; });
+    assert.ok((await call(b, 'player:join', { code: created.code, name, game: 'ctf' })).ok);
+    bots.push(b);
+  }
+  assert.ok((await call(bots[2], 'player:team', { team: 'L' })).ok);
+  await waitFor(host, (s) => s.players.filter((p) => p.team === 'L').length === 2);
+  assert.ok((await call(host, 'game:start')).ok);
+
+  for (let turn = 1; turn <= 2; turn++) {
+    await Promise.all(bots.map((b) => waitFor(b, (s) => s.phase === 'planning' && s.turn === turn)));
+    for (const b of bots) {
+      const s = b.lastState;
+      const me = s.players.find((p) => p.id === s.me.id);
+      const dir = s.me.team === 'L' ? 1 : -1;
+      assert.ok((await call(b, 'player:path', { path: [[me.x, me.y], [me.x + 30 * dir, me.y - 30], [me.x + 60 * dir, me.y]] })).ok);
+    }
+    const played = await waitFor(host, (s) => s.phase === 'playing' && s.replay?.turn === turn);
+    assert.equal(played.replay.paths.length, 3);
+  }
+});

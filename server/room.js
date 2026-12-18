@@ -175,6 +175,11 @@ class BaseRoom {
     return false;
   }
 
+  /** Game-specific controls from the host screen or the VIP (`game:action`). Return bool or { ok, error }. */
+  controlAction(_payload, _byHost) {
+    return false;
+  }
+
   /** Game-specific socket events (anything `player:*` other than join). Return bool or { ok, error }. */
   handleAction(_event, _player, _payload) {
     return false;

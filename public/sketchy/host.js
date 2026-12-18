@@ -110,9 +110,27 @@
             class: 'btn', disabled: need > 0, onclick: () => socket.emit('game:start'),
             text: need > 0 ? `Need ${need} more player${need === 1 ? '' : 's'}` : 'Everybody’s in — start!'
           }),
-          h('div', { class: 'muted', text: `Everyone draws ${s.settings.rounds === 1 ? 'once' : `${s.settings.rounds} times`}. The ★ player can also start from their phone.` })
+          h('div', { class: 'muted', text: `Everyone writes ${s.promptsEach} things to draw, then draws ${s.settings.rounds === 1 ? 'once' : `${s.settings.rounds} times`}. The ★ player can also start from their phone.` })
         )
       )
+    );
+  }
+
+  function writing(s) {
+    const writers = s.players.filter((p) => p.writing);
+    const waitingOn = writers.filter((p) => !p.submitted);
+    return h('div', { style: { display: 'contents' } },
+      h('div', { class: 'crown', text: '✍️' }),
+      h('p', { class: 'headline', text: `Write ${s.promptsEach} things to draw` }),
+      h('p', { class: 'subline', text: 'On your phone. Someone else will have to draw them!' }),
+      h('div', { class: 'progress-row stagger' },
+        writers.map((p) => h('span', { class: `chip sk-writer${p.submitted ? ' done' : ''}${p.connected ? '' : ' off'}`, style: { '--c': p.color } },
+          p.name, p.submitted ? ' ✓' : ' …'))),
+      h('div', { class: 'muted', text: `${s.submittedCount} of ${writers.length} done` }),
+      waitingOn.length > 0 && s.submittedCount >= s.minPlayers && h('button', {
+        class: 'btn ghost', text: `Start without ${waitingOn.map((p) => p.name).join(', ')}`,
+        onclick: () => socket.emit('game:action', { type: 'startDrawing' })
+      })
     );
   }
 
@@ -123,8 +141,8 @@
     let banner;
 
     if (s.phase === 'choosing') {
-      banner = h('div', { class: 'sk-banner' }, h('span', { class: 'sk-banner-text' }, chip(drawer), ' is choosing a word…'), h('span', { class: 'timer', 'data-timer': '' }));
-      overlay = h('div', { class: 'sk-overlay' }, h('div', { class: 'crown', text: '🤔' }), h('p', { class: 'headline' }, chip(drawer), ' is picking a word'));
+      banner = h('div', { class: 'sk-banner' }, h('span', { class: 'sk-banner-text' }, chip(drawer), ' is choosing a prompt…'), h('span', { class: 'timer', 'data-timer': '' }));
+      overlay = h('div', { class: 'sk-overlay' }, h('div', { class: 'crown', text: '🤔' }), h('p', { class: 'headline' }, chip(drawer), ' is picking a prompt'));
     } else if (s.phase === 'drawing') {
       banner = h('div', { class: 'sk-banner' }, maskView(s.mask), h('span', { class: 'timer', 'data-timer': '' }));
     } else {
@@ -132,7 +150,8 @@
       banner = h('div', { class: 'sk-banner' }, h('span', { class: 'sk-banner-text', text: t.word ? 'Time’s up!' : 'Turn skipped' }));
       overlay = h('div', { class: 'sk-overlay reveal' },
         t.word
-          ? [h('div', { class: 'step', text: 'The word was' }), h('div', { class: 'sk-reveal-word', text: t.word })]
+          ? [h('div', { class: 'step', text: 'The word was' }), h('div', { class: 'sk-reveal-word', text: t.word }),
+            t.authorIds?.length > 0 && h('div', { class: 'sk-reveal-author' }, 'written by ', t.authorIds.map((id) => chip(players.get(id))))]
           : h('p', { class: 'headline' }, chip(players.get(t.drawerId)), ' left — skipping their turn'),
         t.word && h('div', { class: 'sk-reveal-list stagger' },
           t.guessers.length === 0 && h('div', { class: 'muted', text: 'Nobody got it!' }),
@@ -175,7 +194,7 @@
     );
   }
 
-  const screens = { lobby, choosing: stage, drawing: stage, turnEnd: stage, end };
+  const screens = { lobby, writing, choosing: stage, drawing: stage, turnEnd: stage, end };
 
   function render(s) {
     if (!screens[s.phase] && reloadForUnknownPhase(s.phase)) return;

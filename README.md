@@ -1,50 +1,31 @@
 # Party Games
 
-Phone-controlled party games for up to 12 players (14 in Turkey Hunt). One screen (TV or laptop) hosts, and everyone else joins on their phone by scanning a QR code or typing a 4-letter room code at `/play`. The site opens on a games menu.
+Phone-controlled party games for up to 12 players. One screen (TV or laptop) hosts, and everyone else joins on their phone by scanning a QR code or typing a 4-letter room code at `/play`. The site opens on a games menu.
 
-- **Zinger!**: answer silly prompts and vote for the funniest comeback.
-- **Undercover**: everyone shares a secret word except one player. Give clues, then find the odd one out.
-- **Sketchy**: one player draws a secret word on their phone, live on the big screen, while everyone else races to guess it.
+- **Sketchy**: everyone writes 2 things to draw, then players take turns drawing one on their phone, live on the big screen, while everyone else races to guess it.
 - **Turn-Based Soccer**: two teams of pucks and a ball. Everyone aims on their phone, then all the moves play out at once.
-- **Mini Golf**: five holes with walls, bumpers and sand. Take turns putting from your phone, and knock other balls around.
 - **Beer Pong**: Red vs Blue throw ping-pong balls at one waste basket against the clock, with new wind every throw.
-- **Turkey Hunt**: a pixelated first-person chase. Pilgrims hunt one very fast turkey around a farm maze.
-
-## Zinger!
-
-1. Open the site on the big screen and pick **Zinger!** from the games menu, or go straight to `/zinger/host`. It creates a room and shows the code and a QR code.
-2. Players scan the code, or go to `/play` and enter the code and a name. The first player is the ★ VIP and can start the game from their phone (the host screen can too).
-3. **Rounds 1 & 2:** each player gets two prompts, and each prompt goes to two players. The answers then go head-to-head on the big screen, and everyone else votes on their phone. Each vote is worth 100 points in round 1 and 200 in round 2. Taking every vote (with at least 2 voters) earns a **ZINGER!** sweep bonus. If you don't answer, your opponent wins by default.
-   **Before the final round:** the player in last place (ties broken at random) gets 60 seconds to write the final prompt on their phone. If they tap "Just use a regular prompt", or time runs out, a stock prompt is used instead. Everyone answers it, the writer included, and it's credited on screen ("✍️ by NAME").
-4. **Final round:** everyone answers the same prompt and votes for their favorite (you can't vote for your own). Each vote is worth 300 points.
-5. The scoreboard is shown and the winner is crowned. **Play again** keeps everyone in the room.
-
-## Undercover
-
-1. Open **Undercover** from the menu (or `/undercover/host`). Players join the same way as Zinger.
-2. Each phone shows a secret word. Everyone has the same word except one random player, who gets a similar word (e.g. *Coffee* vs *Tea*). **Nobody is told their role**, so the undercover has to work it out from the clues.
-3. **Clues:** players take turns, in a fixed seating order, typing a **one-word** clue (45 seconds each). The clue can't be your secret word or contain it. The TV shows every clue so far in a table, one row per player and one column per round. The first speaker moves one seat each round.
-4. **Vote:** everyone still in votes for who they think is undercover, or **skips**.
-   - A **strict majority** of the players still in is needed to vote someone out. Otherwise there's another round of clues.
-   - If the undercover is voted out, the **civilians win** (+1 point each).
-   - If a civilian is voted out, they're out and play continues. If only 2 players remain, or the undercover survives 6 rounds, the **undercover wins** (+3 points).
-5. Both words are revealed at the end. **Play again** deals a new word pair, and points carry over between games.
-
-Word pairs are in `server/games/undercover/words.js`.
+- **Flip Cup**: Red vs Blue relay race: flick on your phone to flip the cup face down 3 times, then the next teammate goes. Same spot in the order, same wind.
+- **Wheel of Truth or Dare**: everyone writes 2 truths and 2 dares, then takes turns spinning one big wheel of them on the TV.
+- **First and Last**: everyone fills in a "first person to ___ gets to give out a drink" and a "last person to ___ has to take a drink", then they go round one phone at a time.
+- **Capture The Flag**: Red vs Blue, top down. Draw your path on your phone, everyone moves at once, and whoever brings the other team's flag home wins.
+- **Bow Fight**: Red vs Blue archers with a mountain in between. Each turn, walk or line up a shot on your phone (your team sees your arc), then every move and arrow happens at once. Last team standing wins.
 
 ## Sketchy
 
 1. Open **Sketchy** from the menu (or `/sketchy/host`) and pick **1, 2 or 3 rounds** in the lobby. Each round, everyone draws once. 2–12 players.
-2. **Your turn:** pick one of 3 words within 15 seconds (or one is picked for you), then draw it on your phone for 80 seconds. You have 12 colours, 3 brush sizes, an eraser, Undo and Clear. The drawing appears live on the TV and on everyone's phone.
-3. **Everyone else** types guesses on their phone. Guesses ignore case, spaces and accents.
+2. **Write prompts:** after the VIP starts, everyone types **2 things to draw** on their phone (up to 30 characters each). There's no timer. Drawing starts once everyone has sent theirs, and you can edit yours until then. The host or VIP can start without players who are stuck. If two people write the same thing, it counts once.
+3. **Your turn:** pick one of up to 3 of the other players' prompts within 15 seconds (or one is picked for you), then draw it on your phone for 80 seconds. You have 12 colours, 3 brush sizes, an eraser, Undo and Clear. The drawing appears live on the TV and on everyone's phone.
+4. **Everyone else** types guesses on their phone. Guesses ignore case, spaces and accents.
    - Wrong guesses appear in the feed on the TV.
    - A guess **one letter off** gets a private "so close!" and is not shown to anyone else, since it would give the word away.
    - A correct guess scores **50–300 points**, more the faster you are. You then see the word, and your phone stops taking guesses.
    - The drawer gets **+50 for every player who guesses it**.
-4. **Hints:** the blanks show the word's length. One letter is revealed at the halfway point, and another at 75% (for longer words).
-5. The turn ends when time runs out or everyone has guessed, and the TV reveals the word and the points. If a drawer disconnects, they get 10 seconds to come back before their turn is skipped. A refresh or screen lock doesn't cost them the turn.
+   - **Whoever wrote the prompt can't guess it.** They see it on their phone and watch, and the turn doesn't wait for them. The TV shows who wrote it at the reveal.
+5. **Hints:** the blanks show the word's length. One letter is revealed at the halfway point, and another at 75% (for longer words).
+6. The turn ends when time runs out or everyone has guessed, and the TV reveals the word and the points. If a drawer disconnects, they get 10 seconds to come back before their turn is skipped. A refresh or screen lock doesn't cost them the turn.
 
-Words are in `server/games/sketchy/words.js`.
+Each player writes 2 prompts but may draw up to 3 times, so once nobody has an unused prompt left for a drawer, choices come from the built-in list in `server/games/sketchy/words.js`.
 
 ## Turn-Based Soccer
 
@@ -59,16 +40,39 @@ Words are in `server/games/sketchy/words.js`.
 
 The physics is in `server/games/soccer/physics.js`. It runs on the server and is deterministic, and the TV and phones replay the recorded frames.
 
-## Mini Golf
+## Wheel of Truth or Dare
 
-1. Open **Mini Golf** from the menu (or `/golf/host`). 1–12 players. Five holes, par 15: Easy Street, Dogleg, Pinball, Sand Trap and Zig-Zag.
-2. **Turn order:** on each hole everyone tees off first. Hole 1 is in random order; after that, the best score on the last hole goes first. Then **whoever is furthest from the cup** plays next.
-3. **Your shot:** drag on your phone towards where you want to hit. The arrow shows direction and power, and a dotted guide line shows the path up to the first bounce and a little beyond. Tap **Putt!**. Everyone watches you line up live on the TV.
-4. Balls bounce off walls, blocks, bumpers and **each other**. Knocking someone's ball into the cup counts as holed for them. Sand slows the ball a lot. A putt that's too fast skips over the cup.
-5. **Limits:** after 6 strokes you pick up and score 7. Taking longer than 30 seconds costs a penalty stroke. If the player whose turn it is has disconnected, they get 10 seconds to come back before their ball is picked up for that hole.
-6. A scorecard appears after every hole, and the lowest total after hole 5 wins.
+1. Open **Wheel of Truth or Dare** from the menu (or `/wheel/host`). 2–12 players.
+2. **Writing:** each player writes **2 truths and 2 dares** on their phone. There's no time limit, and you can tap **Edit mine** until everyone is done. Nobody sees who wrote what. If someone is stuck or has left, the TV (or the ★ VIP) can **start the wheel without them** once at least 2 players are done.
+3. **Spinning:** players take turns in a random order. On your turn, tap **SPIN** on your phone, or tap the wheel or the Spin button on the TV. The wheel spins and slows to a stop on one entry. Every slice is the same size, and the server picks the entry uniformly at random (`crypto.randomInt`), so every entry on the wheel has an equal chance.
+4. The entry shows on the TV and on every phone. When you're done, tap **Done** on your phone (or **Next player** on the TV). The entry comes off the wheel and it's the next player's turn.
+5. The game ends when the wheel is empty. **Play again** goes back to the lobby.
 
-Courses are in `server/games/golf/courses.js` (polygons on a 1000 × 600 grid) and the physics is in `server/games/golf/physics.js`.
+## First and Last
+
+1. Open **First and Last** from the menu (or `/firstlast/host`). 2–12 players.
+2. **Writing:** each player fills in two blanks on their phone: **"First person to ___ gets to give out a drink"** and **"Last person to ___ has to take a drink"**. There's no time limit, and you can tap **Edit mine** until everyone is done. Nobody sees who wrote what. If someone is stuck or has left, the TV (or the ★ VIP) can **start without them** once at least 2 players are done.
+3. **Reading:** all the prompts are shuffled together. One at a time, a prompt appears on one player's phone only, with no timer. That player reads it out, everyone races, and once it's settled they tap **Next**. The next prompt goes to the next player (a fixed random order, skipping anyone who has disconnected). You're only handed your own prompt if nothing else is left.
+4. The TV shows who has the prompt, whether it's a First or a Last, and how many are left, but not the prompt itself. The TV (or the VIP) can skip to the next prompt. If the reader's phone drops, they get 10 seconds to come back before their prompt goes back in the pile and the next player is up.
+5. The game ends when every prompt has been read. **Play again** goes back to the lobby.
+
+## Capture The Flag
+
+1. Open **Capture The Flag** from the menu (or `/ctf/host`). Players pick **Red** or **Blue** on their phone; the TV can shuffle teams. 2–12 players, at least one per team.
+2. **The field** is top down and split down the middle. Red owns one half and Blue the other. Each team's **flag** sits at the back of its half, centred: on your phone, yours is at the bottom middle and theirs is at the top middle. Each team's **jail** is a small square against the side line of its half. A dashed **SAFE** rectangle surrounds each flag. Everyone starts in a line across the middle of their half. A flag is more than one turn's move from the middle, so a capture takes at least two turns.
+3. **Each turn (45 s):** draw a path for your circle on your phone, starting on your circle (the one with the white ring). Paths can bend and curve however you like, and everyone gets the same length; the bar fills as you draw. Tap **Lock in**, or **Stay put** to not move. You see your teammates' locked-in paths (dashed); the other team and the TV don't. When everyone who can move has locked in (or time runs out), the TV shows all the paths, then **everyone moves at the same time, at the same speed**.
+4. **Tags:** once you cross the middle line, any opponent standing in their own half who touches you sends you to **their jail**. On your own half you're safe.
+   - **Safe zones:** nobody inside the rectangle around either flag can be tagged, even if they touch an opponent there. You can be tagged again once you step out, including on the way home with their flag.
+   - **Stay & reach:** instead of moving, you can stay put and stick your arms out. Switch to **🙌 Stay & reach**, drag in any direction to aim, and lock in. The arm is a line 70 units long (just over two body-widths) from your centre. For the whole turn, any opponent on your half who touches it is tagged, just like touching you. Arms only work on your own half.
+5. **Jailbreak:** if a teammate touches the jail you're in, everyone from your team in it respawns on your side. Jailed players can't draw a path.
+6. **Winning:** touch the other team's flag to pick it up, then carry it back across the middle into your half. If you're tagged while carrying it, the flag goes back home.
+7. The end screen shows each player's tags, rescues, flag grabs and times jailed.
+
+**On phones** the field is turned so **your team is at the bottom** and the other team is at the top. It fills the screen's height and is wider than the phone, so drag the **bar under the field** to scroll across the map. It scrolls to your circle at the start of each turn. **While a turn plays, every phone zooms out to show the whole map**, then zooms back in for the next turn. The TV keeps the side-by-side view (Red left, Blue right, flags on the far left and right, jails along the top).
+
+**Solo practice** (`/ctf/solo`, or the button on the Capture The Flag page) is 2 vs 2 on one phone with no room or TV: you plan Red 1, Red 2, Blue 1 and Blue 2 in turn (skipping anyone in jail), then everyone moves. It runs the same rules in the browser.
+
+The field and the rules live in `public/ctf/field.js`, which both the server (it runs the turn) and the screens (they draw the field and play back the turn's frames) load.
 
 ## Beer Pong
 
@@ -80,54 +84,18 @@ Courses are in `server/games/golf/courses.js` (polygons on a 1000 × 600 grid) a
 
 The throw physics is in `server/games/pong/physics.js`: gravity, wind strength, and the basket's size and position.
 
-## Turkey Hunt
 
-1. Open **Turkey Hunt** from the menu (or `/turkey/host`). 2–14 players. Set how long the turkeys must survive: **60, 90 or 120 seconds** (default 90).
-2. With 4 or more players, **two players are turkeys**; with 2–3 players there's one. Turkeys are picked from whoever has been a turkey the fewest times, so it rotates over repeat games. Everyone else is a **pilgrim** with a blunderbuss. Each phone reveals your role during a 5-second countdown, and turkeys are told who their flockmate is.
-3. **Phones:** each phone shows a pixelated first-person view of a farm maze full of stone walls, barns, hay bales, field stones and trees.
-   - Hold anywhere on the **left half** of the screen for a movement stick, and drag on the **right half** to look around.
-   - Pilgrims get a 🔥 **fire** button. Turkeys get 🦘 **jump** and 💨 **boost** buttons.
-   - Keyboard: WASD or the arrow keys to move, Q/E or ←/→ to turn. Space fires (pilgrims) or jumps (turkeys), and Shift boosts.
-   - It's played in **portrait**: the view sits on top and the controls go underneath. A phone held sideways shows a "turn your phone upright" screen. If the screen gets zoomed in by accident, the **⟲ Reset view** button at the bottom snaps it back.
-4. **Turkeys** move almost **twice as fast** as pilgrims and get a **3-second head start** while the pilgrims are held in place. Each turkey has 3 hearts, and after each hit it's briefly untouchable.
-   - **Jump** (0.7 s in the air, 1.4 s cooldown): blunderbuss shots pass underneath a turkey in the air. Other players see it hop.
-   - **Boost** (3 per turkey per round): 1.8× faster for 2 seconds.
-5. **Pilgrims** must bag **every** turkey with 3 hits each. The blunderbuss takes **3 seconds to reload**, and the fire button fills up as it reloads. Shots are instant, stop at walls, and allow a little for lag. Turkeys win if **any** of them survives the clock.
-   - Points: the shooter who bags a turkey gets 2, and every pilgrim gets 1 if the pilgrims win. If the turkeys win, a surviving turkey gets 3 and a bagged one gets 1.
-6. **Turkeys stay hidden, with one exception.** A third of the way through the round, every turkey still alive **gobbles once**. Turkeys get a 3-second warning first. For a few seconds the TV shows rings where they were, and the pilgrims' minimaps flash those spots. Otherwise the TV shows a top-down map of the **pilgrims only**. Shots show only as a flash at the shooter, never a line towards a target. The sidebar shows each turkey's hearts and boosts, plus a feed ("ROBO hit a turkey!", "A turkey is boosting!"). Pilgrims' minimaps show the other pilgrims, and turkeys' minimaps show their flockmate, but nobody's map shows the other side.
+## Flip Cup
 
-The map and movement rules live in `public/turkey/world.js`, which both the phones and the server load. Phones move themselves smoothly, and the server checks every move against speed limits and walls and decides every shot, including whether a turkey was in the air. Speeds, reload time, jump timing, boosts and the turkeys' health are set in `RULES`. The map is the `MAP` grid, where `#` is a stone wall, `W` a barn, `S` a field stone, `H` a hay bale, `T` a tree and `.` open ground.
+1. Open **Flip Cup** from the menu (or `/flipcup/host`). Players join **Red** or **Blue** and can switch on their phone; the TV can shuffle teams. 2–12 players, at least one per team.
+2. **Order:** when the game starts, each team gets a random order, shown on the TV and on each phone during a 6-second countdown.
+   **Uneven teams:** the smaller team's captain 👑 (its first player still connected, marked on the TV) picks on their phone who goes twice. If it's short by more than one, they pick that many extra turns, at most 2 per teammate more than everyone else. The extra turns go at the end of the order. A team of one just goes every time, and if the captain doesn't pick within 45 seconds it's picked at random.
+3. **Flipping:** both teams race at the same time. The player up on each team gets the cup on their phone and flicks up to flip it from face up to face down. The flick's speed sets the spin: too soft and it lands face up again, too hard and it over-rotates. A miss just resets the cup.
+4. **3 flips each:** after 3 successful flips, the next player in the order is up (their phone buzzes). If the player up has disconnected, any teammate can flip for them.
+5. **Wind:** each spot in the order has its own wind (up to 18 mph), and **the same spot on both teams gets the same wind**. Wind blowing right adds spin, so flick softer; wind blowing left takes spin away, so flick harder.
+6. **Winning:** the first team through its whole order wins.
 
-## Prop Hunt
-
-A 3D hide-and-seek (Three.js, smooth lighting and shadows) on a suburban street. You can climb stairs, jump onto things and look up and down.
-
-- **House A:**
-  - Downstairs: a living room (couch facing the TV, coffee table, side table, lamp), a study (work desk, bookshelves, paintings), and a kitchen with a bathroom and a food pantry off it.
-  - Upstairs: a bedroom, a second study and a lounge.
-  - A brick workshop split into a garage, a storage room and a back workroom under a mezzanine.
-  - A driveway with a car.
-  - A back yard with a two-room garden shed full of tools and a big treehouse in an old oak.
-- **House B, next door:** a bungalow with a living room, a dining room and kitchen, two bedrooms, a bathroom, outdoor stairs up to a rooftop deck, and a hedge maze filling the back yard.
-- **Fixed furniture:** beds, desks, dressers, tables, posters, paintings, the car and the trees block movement and shots, but nobody can become them.
-- **Bunnies:** they hop around the back yards purely for decoration.
-
-- **Teams:** half the room hunts (rounded down), the rest are props. Sides swap each round.
-- **Hiding (20/30/45 s):** each prop starts as a random one of 41 objects, from a mug to a car (or a hopping bunny), and can swap 3 times while hiding among about 225 identical decoys. Hunters are blindfolded.
-- **A new layout every round:** loose clutter moves around its room and is sometimes swapped for something that suits the spot. It never blocks a doorway, stairway or other entrance. Big furniture like couches, TVs and cars stays put.
-- **Size matters:** small props are quick but take 2 hits, medium take 3, and large ones are slow but take 4.
-- **Prop powers:**
-  - ✨ **Become** turns you into whatever prop you're pointing at. You get 3 swaps while hiding, then 2 switches once the hunt starts, with a 5 s recharge.
-  - 🔓 **Lock** stops your prop turning as you move, and brings up a slider to rotate it by hand.
-  - 👥 **Decoy** drops a fake copy of yourself (2 per round).
-- **Hunting (2/3/4 min):** hunters have 100 bullets and get 10 back for each prop they find. A hit on a player sprays blood. A hit on furniture just splinters it and wastes the bullet.
-- **Winning:** hunters win by finding every prop. Props win if anyone is still hidden at the buzzer, or if the hunters run out of ammo.
-- **Views:** props play in third person so they can see how well they blend in; hunters play in first person.
-- **TV:** shows an orbiting overview of the map with hunters, shots and blood, but no props or furniture. During the hunt, ◀ ▶ (or ← →, or the mouse wheel) switch to a third-person chase camera behind each hunter, which does show what's around them, and 🔁 (or A) cycles cameras automatically.
-- **Found props:** instead of a game-over screen, they watch the props still hidden from behind, cycling with ◀ ▶.
-- **Phones:** portrait only, with the same ⟲ Reset view button as Turkey Hunt.
-- **Explore mode (for testing):** the TV lobby's 🗺️ **Explore the map** button opens a solo page in a new tab. You can walk or fly around, try on any prop, open a showroom of every prop along the street (G), place props anywhere (N, with Z to undo and X to clear), show collision boxes (B), fire test shots (T) and shuffle the furniture like a new round does (L or the 🎲 New layout button). Add `?at=x,y,z,yaw,pitch` to the page address to start at a specific spot.
-- **Three.js:** a copy is kept in `public/vendor/three/` (MIT), so there is still no build step.
+The flick physics is in `public/flipcup/physics.js`, used by the server (it decides every flip) and by the screens (they animate it). `/flipcup/mockup` is a standalone sandbox with sliders for tuning the flick.
 
 ## All games
 
@@ -145,7 +113,7 @@ To test with phones on your wifi, open the host page using your computer's LAN I
 
 `TIME_SCALE=0.2 npm run dev` speeds up every timer, which is handy for trying things out.
 
-Zinger prompts are in `server/games/zinger/prompts.js`, Undercover word pairs in `server/games/undercover/words.js`, and Sketchy words in `server/games/sketchy/words.js`. Add as many as you like.
+Sketchy's fallback words (used once the players' prompts run out) are in `server/games/sketchy/words.js`. Add as many as you like.
 
 ## Deploy to an OVH VPS (GitHub Actions)
 
@@ -203,21 +171,23 @@ Push to `main` (or run the workflow manually from the Actions tab). Then open `h
 ```
 server/index.js              Express + Socket.IO server, game registry, /play routing, QR codes, housekeeping
 server/room.js               BaseRoom shared by every game: codes, joining/reconnecting, VIP, timers
-server/games/zinger/         Zinger rules (lobby → intro → answering → voting → reveal → scores → writing → end) + prompts
-server/games/undercover/     Undercover rules (lobby → reveal → clues → voting → voteResult → … → end) + word pairs
-server/games/sketchy/        Sketchy rules (lobby → choosing → drawing → turnEnd → … → end), stroke relay + words
+server/games/sketchy/        Sketchy rules (lobby → writing → choosing → drawing → turnEnd → … → end), stroke relay + words
 server/games/soccer/         Turn-Based Soccer rules (lobby → kickoff → planning ⇄ playing → goal → … → end) + puck physics
-server/games/golf/           Mini Golf rules (lobby → holeIntro → aiming ⇄ rolling → holeEnd → … → end), courses + ball physics
 server/games/pong/           Beer Pong rules (lobby → countdown → playing → buzzer → end) + throw physics
-server/games/turkey/         Turkey Hunt rules (lobby → countdown → playing → end): move checks, hitscan, snapshots
+server/games/wheel/          Wheel of Truth or Dare rules (lobby → writing → turn → spinning → result → … → end)
+server/games/firstlast/      First and Last rules (lobby → writing → reading → … → end)
+server/games/ctf/            Capture The Flag rules (lobby → planning ⇄ playing → … → end); the simulation is in public/ctf/field.js
+server/games/flipcup/        Flip Cup rules (lobby → [picking] → countdown → playing → end); the physics is in public/flipcup/physics.js
 public/index.html            Games menu (games are listed in public/js/menu.js)
-public/zinger/, undercover/, sketchy/, soccer/, golf/, pong/, turkey/
+public/sketchy/, soccer/, pong/, wheel/, firstlast/, ctf/, flipcup/
                              Each game's landing page, host screen and phone controller (plain JS, no build step);
                              sketchy/canvas.js renders strokes and captures touch drawing;
                              soccer/pitch.js draws the pitch (landscape on TV, rotated on phones) and plays replays;
-                             golf/course.js draws each hole zoomed to fit, the aim guide line, and shot replays;
                              pong/scene.js draws the side-view room, flying balls, wind streaks and aim arrow;
-                             turkey/world.js (map + movement, also used by the server) and turkey/render.js (ray caster + pixel art)
+                             wheel/wheel.js draws the wheel and animates each spin onto the slice the server picked;
+                             ctf/field.js (field + rules, also used by the server), ctf/draw.js (canvas + turn playback),
+                             ctf/planner.js (phone scroller, path/arm drawing) and ctf/solo.js (one-phone practice);
+                             flipcup/physics.js (flick simulation, also used by the server) and flipcup/scene.js (table + cup)
 public/css, js/              Styles and DOM helpers shared by every game
 test/                        Unit + end-to-end tests that play full games with simulated players
 
@@ -228,3 +198,18 @@ Adding a game:
 ```
 
 Game state lives in memory, so restarting the container (including during a deploy) ends any games in progress.
+
+## Bow Fight
+
+1. Open **Bow Fight** from the menu (or `/bowfight/host`). Players pick **Red** or **Blue** on their phone; the TV can shuffle teams. 2–12 players, at least one per team.
+2. **The map** is a 2D side view, about twice as wide as it is tall, with Red starting at the left end and Blue at the right. Every map is randomly made, but there's always a mountain around the middle, taller than anything else, so you have to arc your shots over it. There's no wind.
+3. **The TV** shows the whole map. **Your phone** shows a closer view, centred on you at the start of each turn. Scroll it with the slider at the bottom: it's a minimap of the whole map, with every archer on it.
+4. **Each turn (45 s)**, choose one of two things on your phone, then tap **Lock in**:
+   - **🚶 Move:** tap **◀** or **▶** to plan up to 5 steps. An arrow on the map grows one step at a time, with a faint ghost of you where you'll end up. Tap the other way to take steps back off it. You can't walk off the edge, or up a slope that's too steep (more than 40 up in one 40-wide step). Archers walk through each other.
+   - **🏹 Shoot:** drag anywhere on the map to pull back the bow. The shot goes the opposite way to your drag, and the drag's length sets the power. Fine-tune with the **−/+** buttons for angle and power. The **full arc** is shown, with a ✕ where it lands (if nothing's in the way).
+5. **Teammates see each other's plans live** while they set them: your teammates' arcs and move arrows show in their colour, dashed while they're still aiming and solid once locked in. The other team and the TV never see them. **✏️ Change my plan** unlocks yours.
+6. When everyone still standing has locked in (or time runs out, and then anyone not locked in stays put), the TV shows everyone's moves and drawn bows for a moment. Then **all the walking and all the arrows happen at once**: an arrow lands wherever its target is by then, so a well-timed step can dodge one.
+7. **Damage:** a body hit does 25, a headshot 50. Everyone has 100 HP, and at 0 you're out (a gravestone marks the spot), but you can still watch your team's plans. Arrows only hit the other team. They stay where they land, in the ground or in the archer they hit.
+8. **Winning:** the last team with anyone standing wins. If the last archers on both teams go down in the same turn, it's a draw. The end screen shows each player's hits, headshots, knockouts, damage and steps walked.
+
+The terrain, the rules and the turn simulation live in `public/bowfight/world.js`, which both the server (it runs the turn) and the screens (they draw the map and play the turn back) load. Maps come from a seed, so only the seed is sent to the screens. `public/bowfight/mockup.html` is the original single-player mockup, kept for tuning.

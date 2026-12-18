@@ -1,8 +1,10 @@
 'use strict';
 
-// Sketchy: players take turns drawing a word on their phone while everyone else guesses.
-// The drawing streams live to the TV and to every phone. Faster guesses score more, and the
-// drawer scores for every player who gets it. Letters are revealed as time runs low.
+// Sketchy: everyone first writes 2 things to draw, then players take turns drawing one of
+// those prompts on their phone while everyone else guesses. The drawing streams live to the TV
+// and to every phone. Faster guesses score more, and the drawer scores for every player who
+// gets it. Letters are revealed as time runs low. Whoever wrote the prompt can't guess it.
+// The built-in word list is only a fallback, once the players' prompts run out.
 
 const { BaseRoom, clean, shuffle, pick, dur } = require('../../room');
 const WORDS = [...new Set(require('./words'))];
@@ -20,6 +22,8 @@ const MAX_PLAYERS = 12;
 const ROUND_OPTIONS = [1, 2, 3];
 const DEFAULT_ROUNDS = 2;
 const WORD_CHOICES = 3;
+const PROMPTS_EACH = 2;
+const MAX_PROMPT = 30;
 const MAX_GUESS = 40;
 const GUESS_COOLDOWN_MS = 350;
 const FEED_LIMIT = 40;
@@ -88,6 +92,8 @@ class Room extends BaseRoom {
     this.turnIndex = -1;
     this.turn = null;
     this.lastTurn = null;
+    this.submissions = new Map(); // playerId -> [prompt, prompt]
+    this.prompts = []; // { text, authorIds, used }
   }
 
   get totalTurns() { return this.settings.rounds * this.seating.length; }
@@ -119,8 +125,60 @@ class Room extends BaseRoom {
     this.resetGame();
     for (const p of this.list) p.score = 0;
     this.seating = shuffle(this.list.map((p) => p.id));
-    this.nextTurn();
+    this.phase = 'writing';
+    this.broadcast();
     return true;
+  }
+
+  // ---------- writing prompts ----------
+
+  submitPrompts(player, payload) {
+    if (this.phase !== 'writing' || !this.seating.includes(player.id)) return { ok: false };
+    const raw = Array.isArray(payload?.prompts) ? payload.prompts.slice(0, PROMPTS_EACH) : [];
+    const prompts = raw.map((t) => clean(t, MAX_PROMPT));
+    if (prompts.length !== PROMPTS_EACH || prompts.some((t) => normGuess(t).length < 2)) {
+      return { ok: false, error: `Write ${PROMPTS_EACH} things to draw (at least 2 letters each).` };
+    }
+    if (new Set(prompts.map(normGuess)).size !== prompts.length) return { ok: false, error: 'Write two different things.' };
+    this.submissions.set(player.id, prompts);
+    this.touch();
+    if (this.seating.every((id) => this.submissions.has(id))) this.beginDrawing();
+    else this.broadcast();
+    return { ok: true };
+  }
+
+  /** Back to editing (only while others are still writing). */
+  unsubmitPrompts(player) {
+    if (this.phase !== 'writing' || !this.submissions.has(player.id)) return false;
+    this.submissions.delete(player.id);
+    this.broadcast();
+    return true;
+  }
+
+  /** Host (or VIP) can go ahead without players who are stuck or gone. */
+  startWithoutWaiting() {
+    if (this.phase !== 'writing' || this.submissions.size < MIN_PLAYERS) return false;
+    this.beginDrawing();
+    return true;
+  }
+
+  controlAction(payload) {
+    if (payload?.type === 'startDrawing') return this.startWithoutWaiting();
+    return false;
+  }
+
+  beginDrawing() {
+    const byText = new Map();
+    for (const [authorId, list] of this.submissions) {
+      for (const text of list) {
+        const key = normGuess(text);
+        const existing = byText.get(key);
+        if (existing) existing.authorIds.push(authorId); // two people wrote the same thing
+        else byText.set(key, { text, authorIds: [authorId], used: false });
+      }
+    }
+    this.prompts = shuffle([...byText.values()]);
+    this.nextTurn();
   }
 
   backToLobby() {
@@ -134,10 +192,13 @@ class Room extends BaseRoom {
     return true;
   }
 
-  pickWords(n) {
+  /** Up to n unused player prompts the drawer didn't write; built-in words only once those run out. */
+  pickChoices(drawerId, n) {
+    const mine = this.prompts.filter((pr) => !pr.used && !pr.authorIds.includes(drawerId));
+    if (mine.length) return shuffle(mine).slice(0, n);
     let pool = WORDS.filter((w) => !this.usedWords.has(w));
     if (pool.length < n) { this.usedWords.clear(); pool = WORDS; }
-    return shuffle(pool).slice(0, n);
+    return shuffle(pool).slice(0, n).map((text) => ({ text, authorIds: [], used: false }));
   }
 
   nextTurn() {
@@ -150,8 +211,9 @@ class Room extends BaseRoom {
 
     this.turn = {
       drawerId,
-      choices: this.pickWords(WORD_CHOICES),
+      choices: this.pickChoices(drawerId, WORD_CHOICES),
       word: null,
+      authorIds: [],
       ops: [],
       guessed: new Map(), // playerId -> points, in the order they guessed
       revealed: new Set(), // letter indexes shown as hints
@@ -170,8 +232,11 @@ class Room extends BaseRoom {
     if (this.phase !== 'choosing' || !player || player.id !== this.turn.drawerId) return false;
     const t = this.turn;
     const i = Number.isInteger(index) && index >= 0 && index < t.choices.length ? index : pick([...t.choices.keys()]);
-    t.word = t.choices[i];
-    this.usedWords.add(t.word);
+    const choice = t.choices[i];
+    choice.used = true;
+    t.word = choice.text;
+    t.authorIds = choice.authorIds;
+    if (!choice.authorIds.length) this.usedWords.add(t.word);
     t.startedAt = Date.now();
     t.duration = dur(DURATION.draw);
     this.phase = 'drawing';
@@ -223,6 +288,7 @@ class Room extends BaseRoom {
     if (this.phase !== 'drawing' || !t?.word) return { ok: false };
     if (player.id === t.drawerId) return { ok: false, error: 'You’re the one drawing!' };
     if (t.guessed.has(player.id)) return { ok: false, error: 'You already got it!' };
+    if (t.authorIds.includes(player.id)) return { ok: false, error: 'You wrote this one!' };
     const now = Date.now();
     if (now - (player.lastGuessAt || 0) < GUESS_COOLDOWN_MS) return { ok: false, error: 'Slow down!' };
     player.lastGuessAt = now;
@@ -250,7 +316,7 @@ class Room extends BaseRoom {
 
   checkAllGuessed() {
     if (this.phase !== 'drawing') return false;
-    const guessers = this.connected.filter((p) => p.id !== this.turn.drawerId);
+    const guessers = this.connected.filter((p) => p.id !== this.turn.drawerId && !this.turn.authorIds.includes(p.id));
     if (guessers.length > 0 && guessers.every((p) => this.turn.guessed.has(p.id))) {
       this.endTurn('all');
       return true;
@@ -285,6 +351,7 @@ class Room extends BaseRoom {
       word: t.word, // null if the drawer left before choosing
       drawerId: t.drawerId,
       drawerPoints,
+      authorIds: t.authorIds,
       reason,
       guessers: [...t.guessed].map(([id, points]) => ({ id, points }))
     };
@@ -350,6 +417,8 @@ class Room extends BaseRoom {
 
   handleAction(event, player, payload) {
     switch (event) {
+      case 'player:prompts': return this.submitPrompts(player, payload);
+      case 'player:edit': return this.unsubmitPrompts(player);
       case 'player:choose': return this.chooseWord(player, payload?.index);
       case 'player:guess': return this.guess(player, payload?.text);
       case 'player:draw': return this.draw(player, payload);
@@ -371,6 +440,9 @@ class Room extends BaseRoom {
       maxPlayers: this.maxPlayers,
       settings: this.settings,
       roundOptions: ROUND_OPTIONS,
+      promptsEach: PROMPTS_EACH,
+      maxPrompt: MAX_PROMPT,
+      submittedCount: this.submissions.size,
       round: this.roundNumber,
       rounds: this.settings.rounds,
       turnNumber: this.turnIndex + 1,
@@ -381,6 +453,8 @@ class Room extends BaseRoom {
       canvas: { w: CANVAS_W, h: CANVAS_H },
       players: this.playersView().map((p) => ({
         ...p,
+        writing: this.phase === 'writing' && this.seating.includes(p.id),
+        submitted: this.submissions.has(p.id),
         drawing: inTurn && t?.drawerId === p.id,
         guessed: inTurn && Boolean(t?.guessed.has(p.id))
       })),
@@ -401,16 +475,19 @@ class Room extends BaseRoom {
     const t = this.turn;
     const isDrawer = Boolean(t && t.drawerId === p.id && (this.phase === 'choosing' || this.phase === 'drawing'));
     const guessed = Boolean(t?.guessed.has(p.id));
+    const isAuthor = Boolean(this.phase === 'drawing' && t?.authorIds.includes(p.id));
     v.role = 'player';
     v.me = {
       id: p.id, name: p.name, color: p.color, score: p.score, vip: this.vip === p,
       isDrawer,
+      isAuthor,
+      submitted: this.submissions.get(p.id) ?? null,
       guessed: this.phase === 'drawing' && guessed,
       turnPoints: guessed ? t.guessed.get(p.id) : null
     };
-    v.choices = isDrawer && this.phase === 'choosing' ? t.choices : null;
-    // The drawer always sees the word; guessers see it once they've got it.
-    v.word = this.phase === 'drawing' && (isDrawer || guessed) ? t.word : null;
+    v.choices = isDrawer && this.phase === 'choosing' ? t.choices.map((c) => c.text) : null;
+    // The drawer and the prompt's author always see the word; guessers see it once they've got it.
+    v.word = this.phase === 'drawing' && (isDrawer || isAuthor || guessed) ? t.word : null;
     return v;
   }
 }

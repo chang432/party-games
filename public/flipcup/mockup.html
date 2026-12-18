@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#2a1a10">
+  <title>Flip Cup — Flick Mockup</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #1a120c;
+      font-family: system-ui, -apple-system, sans-serif; color: #fff;
+      touch-action: none; user-select: none; -webkit-user-select: none; }
+    canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+    #top { position: fixed; top: 0; left: 0; right: 0; padding: 12px 16px calc(env(safe-area-inset-top) + 0px);
+      display: flex; justify-content: space-between; align-items: center; pointer-events: none; }
+    .team { font-weight: 800; font-size: 15px; padding: 6px 12px; border-radius: 999px; opacity: .45; transition: .2s; }
+    .team.on { opacity: 1; transform: scale(1.08); box-shadow: 0 0 0 2px #fff6; }
+    .red { background: #d62a2a; } .blue { background: #2a62d6; }
+    #msg { position: fixed; top: 22%; left: 0; right: 0; text-align: center; font-size: 34px; font-weight: 900;
+      text-shadow: 0 3px 0 #0006; pointer-events: none; transition: opacity .25s, transform .25s; }
+    #msg small { display: block; font-size: 15px; font-weight: 600; opacity: .8; margin-top: 4px; }
+    #hint { position: fixed; bottom: calc(env(safe-area-inset-bottom) + 64px); left: 0; right: 0; text-align: center;
+      font-size: 15px; opacity: .75; pointer-events: none; }
+    #panel { position: fixed; bottom: 0; left: 0; right: 0; padding: 8px 12px calc(env(safe-area-inset-bottom) + 8px);
+      background: #0009; font-size: 12px; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+    #panel label { display: flex; align-items: center; gap: 6px; }
+    #panel input[type=range] { width: 90px; }
+    #panel button { background: #fff2; color: #fff; border: 0; border-radius: 6px; padding: 5px 10px; font-weight: 700; }
+    #wind { position: fixed; top: calc(env(safe-area-inset-top) + 52px); left: 0; right: 0; text-align: center;
+      pointer-events: none; font-weight: 800; font-size: 18px; }
+    #wind .arrow { display: inline-block; font-size: 26px; vertical-align: -3px; transition: transform .3s; }
+    #wind small { display: block; font-size: 12px; font-weight: 600; opacity: .7; }
+    #debug { font-family: ui-monospace, monospace; opacity: .8; }
+    #toggle { position: fixed; right: 10px; bottom: calc(env(safe-area-inset-bottom) + 8px); z-index: 2; }
+    #panel.hidden > *:not(#debug) { display: none; }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <div id="top">
+    <div class="team red on" id="tRed">RED · 0</div>
+    <div class="team blue" id="tBlue">BLUE · 0</div>
+  </div>
+  <div id="wind"></div>
+  <div id="msg"></div>
+  <div id="hint">Flick up on the cup to flip it face down</div>
+  <div id="panel">
+    <label>Ideal flick <input type="range" id="sens" min="0.6" max="4" step="0.1" value="1.6"><span id="sensV"></span></label>
+    <label>Tolerance <input type="range" id="tol" min="10" max="60" step="1" value="30"><span id="tolV"></span></label>
+    <label>Max wind <input type="range" id="windMax" min="0" max="2" step="0.1" value="1.2"><span id="windMaxV"></span></label>
+    <label><input type="checkbox" id="slow"> Slow‑mo</label>
+    <button id="newWind">New wind</button>
+    <button id="reset">Reset</button>
+    <span id="debug">—</span>
+  </div>
+
+<script>
+(() => {
+  const cv = document.getElementById('c');
+  const ctx = cv.getContext('2d');
+  const $ = (id) => document.getElementById(id);
+  const msgEl = $('msg'), hintEl = $('hint'), dbg = $('debug');
+
+  let W, H, dpr, tableY, cupH, topR, botR;
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = innerWidth; H = innerHeight;
+    cv.width = W * dpr; cv.height = H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    cupH = Math.min(W, H) * 0.24;
+    topR = cupH * 0.38; botR = cupH * 0.25;
+    tableY = H * 0.68;
+    if (cup.state === 'idle') placeCup();
+  }
+
+  // ---- Cup state ----
+  const cup = { x: 0, y: 0, a: 0, vx: 0, vy: 0, w: 0, a0: 0, state: 'idle', t: 0, target: 0, restY: 0, squash: 0 };
+  const SIDE = () => Math.atan2(cupH, topR - botR); // angle at which cup lies flat on its side
+
+  // lowest point of the cup (screen y offset from center) at angle a
+  function lowestOffset(a) {
+    const s = Math.sin(a), c = Math.cos(a), h2 = cupH / 2;
+    let m = -Infinity;
+    for (const [x, y] of [[-topR, -h2], [topR, -h2], [-botR, h2], [botR, h2]]) m = Math.max(m, x * s + y * c);
+    return m;
+  }
+  function placeCup() {
+    Object.assign(cup, { x: W / 2, a: 0, vx: 0, vy: 0, w: 0, state: 'idle', squash: 0 });
+    cup.y = tableY - lowestOffset(0);
+  }
+
+  // ---- Teams (just flavour for the mockup) ----
+  const score = { red: 0, blue: 0 }; let turn = 'red';
+  function renderTeams() {
+    $('tRed').textContent = 'RED · ' + score.red; $('tBlue').textContent = 'BLUE · ' + score.blue;
+    $('tRed').classList.toggle('on', turn === 'red'); $('tBlue').classList.toggle('on', turn === 'blue');
+  }
+
+  // ---- Settings ----
+  const sens = $('sens'), tol = $('tol');
+  const syncLabels = () => { $('sensV').textContent = sens.value + ' px/ms'; $('tolV').textContent = '±' + tol.value + '°'; $('windMaxV').textContent = '×' + $('windMax').value; };
+  $('windMax').oninput = () => { syncLabels(); rollWind(); };
+  sens.oninput = tol.oninput = syncLabels; syncLabels();
+  $('reset').onclick = () => { placeCup(); showMsg(''); };
+
+  // ---- Wind (re-rolled for each player) ----
+  // wind in [-max, max]: + blows right. Pushes the cup sideways and adds spin while airborne.
+  let wind = 0;
+  const WIND_PUSH = 3;    // sideways accel, in cup-heights/s² per unit of wind
+  const WIND_SPIN = 7;    // angular accel, rad/s² per unit of wind (≈ ±50° extra turn at full wind)
+  function rollWind() {
+    const max = parseFloat($('windMax').value);
+    const r = Math.random() * 2 - 1;
+    wind = Math.sign(r) * Math.abs(r) ** 0.8 * max;
+    const mph = Math.round(Math.abs(wind) * 15);
+    const el = $('wind');
+    if (mph === 0) { el.innerHTML = '💨 Calm<small>no wind</small>'; return; }
+    const label = mph < 6 ? 'Light breeze' : mph < 12 ? 'Windy' : 'Gusty!';
+    el.innerHTML = `<span class="arrow" style="transform:scaleX(${wind > 0 ? 1 : -1})">➜</span> ${mph} mph<small>${label} · blowing ${wind > 0 ? 'right' : 'left'}</small>`;
+    el.style.color = mph < 6 ? '#bfe9ff' : mph < 12 ? '#ffe08a' : '#ff9a7a';
+  }
+  $('newWind').onclick = rollWind;
+  const streaks = Array.from({ length: 40 }, () => ({ x: Math.random(), y: Math.random(), l: 0.5 + Math.random() }));
+  function drawWind(dt) {
+    if (Math.abs(wind) < 0.03) return;
+    ctx.strokeStyle = `rgba(255,255,255,${0.06 + Math.abs(wind) * 0.08})`; ctx.lineWidth = 2; ctx.lineCap = 'round';
+    for (const s of streaks) {
+      s.x += wind * dt * 0.9 * s.l;
+      if (s.x > 1.1) { s.x = -0.1; s.y = Math.random(); } else if (s.x < -0.1) { s.x = 1.1; s.y = Math.random(); }
+      const x = s.x * W, y = s.y * tableY * 0.95, len = 20 + Math.abs(wind) * 50 * s.l;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - Math.sign(wind) * len, y); ctx.stroke();
+    }
+  }
+
+  // ---- Input: flick ----
+  let track = null;
+  cv.addEventListener('pointerdown', (e) => {
+    if (cup.state !== 'idle') return;
+    track = [{ x: e.clientX, y: e.clientY, t: performance.now() }];
+    cv.setPointerCapture(e.pointerId);
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!track) return;
+    const now = performance.now();
+    track.push({ x: e.clientX, y: e.clientY, t: now });
+    while (track.length > 2 && now - track[0].t > 90) track.shift();
+  });
+  const endFlick = (e) => {
+    if (!track) return;
+    const now = performance.now();
+    track.push({ x: e.clientX, y: e.clientY, t: now });
+    while (track.length > 2 && now - track[0].t > 90) track.shift();
+    const a = track[0], b = track[track.length - 1];
+    track = null;
+    const dt = Math.max(b.t - a.t, 8);
+    const vyUp = (a.y - b.y) / dt; // px/ms, positive = upward
+    const vxs = (b.x - a.x) / dt;
+    if (vyUp < 0.25) return; // not a flick
+    flick(vyUp, vxs);
+  };
+  cv.addEventListener('pointerup', endFlick);
+  cv.addEventListener('pointercancel', () => (track = null));
+
+  // ---- Physics ----
+  // Tuned so power p = 1 gives exactly a half turn (π) of rotation before landing.
+  const G = () => cupH * 22;
+  let lastFlick = null;
+  function flick(speed, vxs) {
+    const p = speed / parseFloat(sens.value);
+    const dir = vxs < -0.6 ? -1 : 1;           // swipe leaning left spins the other way
+    cup.vy = -cupH * 5.5 * (0.6 + 0.4 * p);    // up is negative
+    cup.w = dir * 2 * Math.PI * p;
+    cup.vx = Math.max(-1, Math.min(1, vxs * 0.3)) * cupH * 0.8;
+    cup.a0 = cup.a; cup.state = 'air'; cup.t = 0;
+    lastFlick = { speed, p };
+    hintEl.style.opacity = 0; showMsg('');
+  }
+
+  function land() {
+    const tolR = (parseFloat(tol.value) * Math.PI) / 180;
+    const TAU = Math.PI * 2;
+    const norm = ((cup.a % TAU) + TAU) % TAU;
+    const turned = Math.abs(cup.a - cup.a0);
+    const deg = Math.round((turned * 180) / Math.PI);
+    let result;
+    if (Math.abs(norm - Math.PI) < tolR) {
+      result = 'flip';
+      cup.target = cup.a + (Math.PI - norm);
+    } else if (norm < 0.6 || norm > TAU - 0.6) {
+      result = 'up';
+      cup.target = cup.a + (norm < Math.PI ? -norm : TAU - norm);
+    } else {
+      result = 'side';
+      // tip onto whichever side is closest
+      const side = SIDE();
+      const options = [side, Math.PI * 2 - side].map((s) => cup.a + (s - norm));
+      cup.target = options.reduce((best, o) => (Math.abs(o - cup.a) < Math.abs(best - cup.a) ? o : best));
+    }
+    cup.state = 'settle'; cup.t = 0; cup.vy = 0; cup.w *= 0.35; cup.vx *= 0.3; cup.squash = 1;
+    cup.restY = tableY - lowestOffset(cup.target);
+    cup.result = result;
+
+    const soft = turned < Math.PI;
+    dbg.textContent = `flick ${lastFlick.speed.toFixed(2)} px/ms · power ${lastFlick.p.toFixed(2)} · spin ${deg}° (ideal 180°) · wind ${wind.toFixed(2)}`;
+    if (result === 'flip') {
+      showMsg('FLIPPED! 🎉', `${deg}° — nice`, '#7dff9a');
+      score[turn]++; renderTeams();
+      setTimeout(() => { turn = turn === 'red' ? 'blue' : 'red'; renderTeams(); rollWind(); placeCup(); showMsg(''); hintEl.style.opacity = .75; }, 1600);
+    } else {
+      showMsg(soft ? 'Too soft' : 'Too hard', `${deg}° — ${result === 'up' ? 'landed face up' : 'tipped over'}`, '#ffcf6b');
+      setTimeout(() => { placeCup(); hintEl.style.opacity = .75; }, 1300);
+    }
+  }
+
+  function step(dt) {
+    if (cup.state === 'air') {
+      cup.t += dt;
+      cup.vy += G() * dt;
+      cup.vx += wind * cupH * WIND_PUSH * dt;
+      cup.w += wind * WIND_SPIN * dt;
+      cup.x += cup.vx * dt;
+      cup.x = Math.max(topR, Math.min(W - topR, cup.x)); cup.y += cup.vy * dt; cup.a += cup.w * dt;
+      if (cup.vy > 0 && cup.y + lowestOffset(cup.a) >= tableY) land();
+    } else if (cup.state === 'settle') {
+      // damped spring toward resting pose
+      const k = 260, c = 16;
+      cup.w += (-k * (cup.a - cup.target) - c * cup.w) * dt;
+      cup.a += cup.w * dt;
+      cup.y = tableY - lowestOffset(cup.a);
+      cup.vx *= Math.pow(0.02, dt); cup.x += cup.vx * dt;
+    }
+    cup.squash = Math.max(0, cup.squash - dt * 6);
+  }
+
+  // ---- Rendering ----
+  function drawTable() {
+    const g = ctx.createLinearGradient(0, 0, 0, tableY);
+    g.addColorStop(0, '#1d140e'); g.addColorStop(1, '#3a2617');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, tableY);
+    const t = ctx.createLinearGradient(0, tableY, 0, H);
+    t.addColorStop(0, '#8a5a32'); t.addColorStop(0.04, '#6e4424'); t.addColorStop(1, '#3b2312');
+    ctx.fillStyle = t; ctx.fillRect(0, tableY, W, H - tableY);
+    ctx.strokeStyle = '#0002'; ctx.lineWidth = 1;
+    for (let i = 1; i < 7; i++) { const y = tableY + (H - tableY) * (i / 7) ** 1.4; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+  }
+
+  function drawShadow() {
+    const lift = Math.max(0, tableY - (cup.y + lowestOffset(cup.a)));
+    const s = 1 / (1 + lift / (cupH * 1.5));
+    ctx.fillStyle = `rgba(0,0,0,${0.35 * s})`;
+    ctx.beginPath(); ctx.ellipse(cup.x, tableY + 4, topR * 1.2 * s, topR * 0.22 * s, 0, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Frustum with elliptical ends, viewed slightly from above.
+  function drawCup() {
+    const h2 = cupH / 2, a = cup.a, cos = Math.cos(a);
+    const tilt = 0.3 * Math.abs(cos);           // how "round" the end ellipses look
+    const eT = topR * tilt, eB = botR * tilt;
+    ctx.save();
+    ctx.translate(cup.x, cup.y);
+    ctx.rotate(a);
+    const sq = cup.squash * 0.08;
+    ctx.scale(1 + sq, 1 - sq);
+
+    // body silhouette: both end arcs bulge outward
+    const body = new Path2D();
+    body.moveTo(-topR, -h2);
+    body.lineTo(-botR, h2);
+    body.ellipse(0, h2, botR, Math.max(eB, 0.01), 0, Math.PI, 0, true);
+    body.lineTo(topR, -h2);
+    body.ellipse(0, -h2, topR, Math.max(eT, 0.01), 0, 0, Math.PI, true);
+    body.closePath();
+    const g = ctx.createLinearGradient(-topR, 0, topR, 0);
+    g.addColorStop(0, '#7d0d12'); g.addColorStop(0.22, '#e0313a'); g.addColorStop(0.35, '#ff7a7f');
+    g.addColorStop(0.5, '#d8232c'); g.addColorStop(1, '#5e080c');
+    ctx.fillStyle = g; ctx.fill(body);
+
+    // ridges (follow the front curve of the cup)
+    ctx.save(); ctx.clip(body);
+    ctx.strokeStyle = '#0000002e'; ctx.lineWidth = Math.max(1, cupH * 0.012);
+    const sign = cos >= 0 ? 1 : -1; // front of the cup curves toward the viewer (screen down)
+    for (const f of [0.12, 0.2, 0.62, 0.7, 0.78]) {
+      const y = -h2 + cupH * f, r = topR + (botR - topR) * f;
+      ctx.beginPath(); ctx.ellipse(0, y, r, Math.max(r * tilt, 0.01), 0, sign > 0 ? 0 : Math.PI, sign > 0 ? Math.PI : Math.PI * 2); ctx.stroke();
+    }
+    ctx.restore();
+
+    // whichever end faces up is visible as a full ellipse
+    if (cos > 0.02) {
+      // open top: white inside + rolled red rim
+      const ig = ctx.createLinearGradient(0, -h2 - eT, 0, -h2 + eT);
+      ig.addColorStop(0, '#cfcfd4'); ig.addColorStop(1, '#ffffff');
+      ctx.fillStyle = ig; ctx.beginPath(); ctx.ellipse(0, -h2, topR * 0.94, eT * 0.94, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#b3141c'; ctx.lineWidth = cupH * 0.035;
+      ctx.beginPath(); ctx.ellipse(0, -h2, topR, eT, 0, 0, Math.PI * 2); ctx.stroke();
+    } else if (cos < -0.02) {
+      // bottom of the cup facing up
+      ctx.fillStyle = '#a3121a'; ctx.beginPath(); ctx.ellipse(0, h2, botR, eB, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#6b0a10'; ctx.lineWidth = cupH * 0.02; ctx.stroke();
+      ctx.fillStyle = '#c51d26'; ctx.beginPath(); ctx.ellipse(0, h2, botR * 0.7, eB * 0.7, 0, 0, Math.PI * 2); ctx.fill();
+    } else {
+      // edge-on rim when sideways
+      ctx.strokeStyle = '#b3141c'; ctx.lineWidth = cupH * 0.035;
+      ctx.beginPath(); ctx.moveTo(-topR, -h2); ctx.lineTo(topR, -h2); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawFlickTrail() {
+    if (!track || track.length < 2) return;
+    ctx.strokeStyle = '#ffffff55'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(track[0].x, track[0].y);
+    for (const p of track) ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+  }
+
+  function showMsg(text, sub = '', color = '#fff') {
+    msgEl.innerHTML = text ? `${text}<small>${sub}</small>` : '';
+    msgEl.style.color = color;
+    msgEl.style.transform = text ? 'scale(1)' : 'scale(.8)';
+  }
+
+  // ---- Loop ----
+  let last = performance.now();
+  function frame(now) {
+    let dt = Math.min((now - last) / 1000, 1 / 30); last = now;
+    if ($('slow').checked) dt *= 0.25;
+    // substeps for stable landing
+    for (let i = 0; i < 4; i++) step(dt / 4);
+    ctx.clearRect(0, 0, W, H);
+    drawTable(); drawWind(dt); drawShadow(); drawCup(); drawFlickTrail();
+    requestAnimationFrame(frame);
+  }
+  addEventListener('resize', resize);
+  resize(); placeCup(); renderTeams(); rollWind();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

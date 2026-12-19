@@ -15,7 +15,7 @@
   const R = 16; // player radius
   const FLAG_R = 14; // how close you must get to grab a flag
   const JAIL = 96; // jail square side
-  const MAX_PATH = 520; // how far everyone can move in one turn (same for all)
+  const MAX_PATH = 390; // how far everyone can move in one turn (same for all)
   const SPEED = 90; // units per second while a turn plays
   const FPS = 30;
   const MIN_STEP = 5; // path points closer than this are merged
@@ -47,13 +47,12 @@
   /** Is this point inside either team's safe zone? */
   const isSafe = (p) => inRect(p, SAFE.L) || inRect(p, SAFE.R);
 
-  // A team's jail is on its own half (prisoners there are from the other team), against the
-  // side lines (one on each), halfway between the back line and the middle. A tagged player
-  // goes to whichever of the two has fewer prisoners.
-  const jailPair = (x) => [{ x, y: 0, w: JAIL, h: JAIL }, { x, y: H - JAIL, w: JAIL, h: JAIL }];
+  // A team's jail is on its own half (prisoners there are from the other team), against one
+  // side line, halfway between the back line and the middle. One jail per team; it's a list so
+  // the rest of the code works with any number (a tagged player goes to the emptiest one).
   const JAILS = {
-    L: jailPair(MID / 2 - JAIL / 2),
-    R: jailPair(MID + MID / 2 - JAIL / 2)
+    L: [{ x: MID / 2 - JAIL / 2, y: 0, w: JAIL, h: JAIL }],
+    R: [{ x: MID + MID / 2 - JAIL / 2, y: 0, w: JAIL, h: JAIL }]
   };
 
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -77,7 +76,7 @@
       const col = i % perRow;
       spots.push({
         x: Math.round(MID - back * (MID * 0.45 + row * R * 3.2)),
-        y: Math.round(JAIL + R * 2 + ((col + 1) * (H - 2 * (JAIL + R * 2))) / (inRow + 1)) // clear of both jails
+        y: Math.round(JAIL + R * 2 + ((col + 1) * (H - 2 * (JAIL + R * 2))) / (inRow + 1)) // clear of the jail (and the other side line)
       });
     }
     return spots;
@@ -250,10 +249,13 @@
       ps.filter((p) => p.jailed && p.team === other(jailTeam) && circleTouchesRect(p, 1, JAILS[jailTeam][i])).length;
     const sendToJail = (p) => {
       const jailTeam = other(p.team);
-      // The jail with fewer prisoners; on a tie, the one nearer to where they were tagged.
+      // The emptiest jail (there's one per team); on a tie, the nearer one.
       const counts = JAILS[jailTeam].map((_, i) => jailCount(jailTeam, i));
       const near = JAILS[jailTeam].map((j) => Math.hypot(p.x - (j.x + j.w / 2), p.y - (j.y + j.h / 2)));
-      const i = counts[0] !== counts[1] ? (counts[0] < counts[1] ? 0 : 1) : (near[0] <= near[1] ? 0 : 1);
+      let i = 0;
+      for (let k = 1; k < counts.length; k++) {
+        if (counts[k] < counts[i] || (counts[k] === counts[i] && near[k] < near[i])) i = k;
+      }
       const spot = jailSpot(jailTeam, counts[i], i);
       p.jailed = true;
       p.path = null;

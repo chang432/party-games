@@ -707,6 +707,16 @@ button, input, textarea { font: inherit; }
 .phone:has(.ctf-phone-screen) { padding: 0.6rem 0.6rem 0.8rem; }
 .phone:has(.ctf-phone-screen) .phone-top { margin-bottom: 0.4rem; }
 .ctf-phone-field { width: 100%; display: flex; justify-content: center; }
+/* ✏️ team drawing: floats over the field's top-right corner (stays put while the map scrolls). */
+.ctf-phone-field { position: relative; }
+.ctf-tools { position: absolute; top: 0.45rem; right: 0.45rem; left: 0.45rem; display: flex; justify-content: flex-end; align-items: flex-start; gap: 0.35rem; pointer-events: none; }
+.ctf-tools > * { pointer-events: auto; }
+.ctf-tools [hidden] { display: none; }
+.ctf-tool { font: inherit; font-weight: 900; font-size: 0.95rem; padding: 0.3em 0.7em; border-radius: 999px; border: 0; background: rgba(27,15,59,0.78); color: var(--ink); box-shadow: var(--shadow); }
+.ctf-tool-pen { min-width: 2.4em; border: 2px solid var(--me, #fff); }
+.ctf-tool-pen.on { background: var(--me); color: var(--card-ink); }
+.ctf-tool-clear { background: rgba(255, 93, 115, 0.85); color: #fff; }
+.ctf-tools-note { margin-right: auto; align-self: center; font-weight: 800; font-size: 0.8rem; padding: 0.25em 0.6em; border-radius: 999px; background: rgba(27,15,59,0.78); }
 .ctf-controls { display: flex; flex-direction: column; gap: 0.6rem; }
 .ctf-hint { text-align: center; font-weight: 800; color: var(--muted); min-height: 1.3em; }
 .ctf-hint.warn { color: var(--accent); }

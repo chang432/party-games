@@ -27,15 +27,127 @@
       if (!s || s.phase !== 'planning' || s.me.locked || s.me.jailed) return null;
       return me(s) ?? null;
     },
-    onChange: () => { if (state) { updateField(state); refreshControls(state); } },
-    onWarn: (text) => hint(text, true)
+    onChange: () => { if (state) { updateField(state); refreshControls(state); sendDraft(); } },
+    onWarn: (text) => hint(text, true),
+    onSketch: (type, at) => {
+      if (!state || state.phase !== 'planning') return;
+      if (type === 'start') startStroke(at.x, at.y);
+      else if (type === 'move' && stroke) drawPoint(at.x, at.y);
+      else endStroke();
+    }
   });
+
+  // ---------- team drawing (✏️) ----------
+  // Sketch on the field for your teammates, in your own colour; the other team and the TV never
+  // see it. My stroke is drawn locally right away and sent in small batches (~20 a second).
+  let drawings = []; // my team's sketches this turn: [{ id, color, pts: [[x, y], …] }] in field units
+  let strokeSeq = 0;
+  let stroke = null; // { key, local } while my finger is down
+  let unsent = [];
+  let drawTimer = 0;
+  function flushStroke() {
+    clearTimeout(drawTimer);
+    drawTimer = 0;
+    if (!stroke || !unsent.length) return;
+    socket.emit('player:draw', { id: stroke.key, pts: unsent });
+    unsent = [];
+  }
+  function drawPoint(x, y, first) {
+    const pts = stroke.local.pts;
+    const last = pts[pts.length - 1];
+    if (!first && last && Math.hypot(x - last[0], y - last[1]) < 5) return;
+    const p = [Math.round(x), Math.round(y)];
+    pts.push(p);
+    unsent.push(p);
+    if (!drawTimer) drawTimer = setTimeout(flushStroke, 50);
+    if (state) updateField(state);
+  }
+  function startStroke(x, y) {
+    const key = `${Date.now().toString(36)}${(strokeSeq++).toString(36)}`;
+    stroke = { key, local: { id: `${state.me.id}:${key}`, color: state.me.color, pts: [] } };
+    drawings.push(stroke.local);
+    drawPoint(x, y, true);
+  }
+  function endStroke() {
+    flushStroke();
+    stroke = null;
+  }
+  function setSketching(on) {
+    endStroke();
+    planner.setSketching(on);
+    updateTools();
+  }
+  function clearDrawings() {
+    endStroke();
+    drawings = [];
+    socket.emit('player:drawclear');
+    if (state) updateField(state);
+  }
+  socket.on('drawing', (msg) => {
+    if (!state || msg.turn !== state.turn) return;
+    if (msg.op === 'clear') drawings = [];
+    else if (msg.op === 'add') {
+      const s = drawings.find((d) => d.id === msg.id);
+      if (s) s.pts.push(...msg.pts);
+      else drawings.push({ id: msg.id, color: msg.color, pts: [...msg.pts] });
+    }
+    if (state.phase === 'planning') updateField(state);
+  });
+  function fetchDrawings() {
+    socket.emit('player:drawings', null, (res) => {
+      if (!res?.ok || !state || res.turn !== state.turn) return;
+      drawings = res.strokes.map((d) => ({ ...d, pts: [...d.pts] }));
+      if (state.phase === 'planning') updateField(state);
+    });
+  }
+
+  /** The ✏️ button over the field; while drawing it becomes ✕, with 🧽 Clear beside it. */
+  function tools() {
+    return h('div', { id: 'ctf-tools', class: 'ctf-tools' },
+      h('div', { id: 'ctf-tools-note', class: 'ctf-tools-note', text: '✏️ Drawing for your team · tap ✕ when done' }),
+      h('button', { id: 'ctf-clear', class: 'ctf-tool ctf-tool-clear', type: 'button', text: '🧽 Clear', onclick: clearDrawings }),
+      h('button', { id: 'ctf-pen', class: 'ctf-tool ctf-tool-pen', type: 'button', onclick: () => setSketching(!planner.sketching) }));
+  }
+  function updateTools() {
+    const on = planner.sketching;
+    const pen = $('#ctf-pen');
+    if (!pen) return;
+    pen.textContent = on ? '✕' : '✏️';
+    pen.title = on ? 'Stop drawing' : 'Draw on the field for your team';
+    pen.setAttribute('aria-label', pen.title);
+    pen.setAttribute('aria-pressed', String(on));
+    pen.classList.toggle('on', on);
+    pen.style.setProperty('--me', state?.me.color ?? '#fff');
+    $('#ctf-clear').hidden = !on;
+    $('#ctf-tools-note').hidden = !on;
+  }
 
   socket.on('connect', () => {
     if (session) join(session.code, session.name, session.token, true);
     else if (!state) renderJoin();
   });
   socket.on('state', (s) => { state = s; render(); });
+  // Teammates' paths and arms, live while they draw.
+  socket.on('teamPaths', (m) => {
+    if (!state || state.phase !== 'planning' || m.turn !== state.turn) return;
+    state.teamPaths = m.teamPaths;
+    updateField(state);
+  });
+
+  // Share what we're drawing with our team, at most about 8 times a second.
+  let draftTimer = 0;
+  let draftSent = 0;
+  function sendDraft() {
+    clearTimeout(draftTimer);
+    const go = () => {
+      draftSent = Date.now();
+      const path = planner.draft;
+      const arm = planner.arm;
+      socket.emit('player:draft', path || arm ? { path, arm } : { clear: true });
+    };
+    const wait = 120 - (Date.now() - draftSent);
+    if (wait <= 0) go(); else draftTimer = setTimeout(go, wait);
+  }
   window.addEventListener('resize', () => state && fitField());
 
   function join(code, name, token, silent) {
@@ -153,11 +265,15 @@
       players: s.players,
       flags: s.flags,
       meId: s.me.id,
-      paths: (s.teamPaths || []).filter((p) => s.me.locked || p.id !== s.me.id).map((p) => ({ ...p, style: { dashed: p.id !== s.me.id, alpha: 0.85 } })),
-      arms: (s.teamPaths || []).filter((p) => p.arm && (s.me.locked || p.id !== s.me.id)).map((p) => ({ id: p.id, from: p.pts[0], to: p.arm, style: { alpha: 0.85, dashed: p.id !== s.me.id } })),
+      // Teammates: dashed and faint while they're still drawing, solid once locked in.
+      paths: (s.teamPaths || []).filter((p) => p.pts.length > 1 && (s.me.locked || p.id !== s.me.id))
+        .map((p) => ({ ...p, style: p.locked ? { alpha: 0.85 } : { dashed: true, alpha: 0.55 } })),
+      arms: (s.teamPaths || []).filter((p) => p.arm && (s.me.locked || p.id !== s.me.id))
+        .map((p) => ({ id: p.id, from: p.pts[0], to: p.arm, style: p.locked ? { alpha: 0.85 } : { dashed: true, alpha: 0.55 } })),
       draft: s.phase === 'planning' && !s.me.locked ? planner.draft : null,
       draftArm: s.phase === 'planning' && !s.me.locked ? planner.arm : null,
       orient: s.me.team,
+      sketches: s.phase === 'planning' ? drawings : [],
       showLocks: false
     });
   }
@@ -181,13 +297,14 @@
       const ready = team.filter((p) => p.locked).length;
       return h('div', { id: 'ctf-controls', class: 'ctf-controls' },
         h('div', { id: 'ctf-hint', class: 'ctf-hint', text: `✓ Locked in · ${ready} of ${team.length} on your team ready` }),
-        h('button', { class: 'btn ghost block', text: '✏️ Change my path', onclick: () => socket.emit('player:unpath') }));
+        h('button', { class: 'btn ghost block', text: '↩️ Change my path', onclick: () => socket.emit('player:unpath') }));
     }
     return CtfPlanner.controls(planner, {
       color: myTeam(s).color,
       hint: 'Your half is at the bottom. Their flag is up top!',
       lock: (payload) => socket.emit('player:path', payload, (res) => { if (!res?.ok) hint(res?.error || 'Try again.', true); }),
-      refresh: () => { updateField(state); refreshControls(state); }
+      refresh: () => { updateField(state); refreshControls(state); },
+      onClear: sendDraft
     });
   }
   function refreshControls(s) {
@@ -223,7 +340,7 @@
     else top = null;
     return h('main', { class: 'screen ctf-phone-screen' },
       top,
-      h('div', { id: 'ctf-phone-field', class: 'ctf-phone-field' }, scroller.el),
+      h('div', { id: 'ctf-phone-field', class: 'ctf-phone-field' }, scroller.el, s.phase === 'planning' && tools()),
       s.phase === 'planning' ? controls(s) : h('div', { id: 'ctf-controls', class: 'ctf-controls' })
     );
   }
@@ -251,7 +368,15 @@
     const s = state;
     if (!s || s.role !== 'player') return;
     const newTurn = s.phase === 'planning' && draftTurn !== s.turn;
-    if (newTurn) { planner.reset(); draftTurn = s.turn; }
+    if (newTurn) {
+      // Every turn starts with a clean team whiteboard (the server wipes it too).
+      const rejoined = draftTurn === null;
+      planner.reset(); draftTurn = s.turn;
+      drawings = []; stroke = null; unsent = [];
+      planner.setSketching(false);
+      if (rejoined) fetchDrawings();
+    }
+    if (s.phase !== 'planning' && planner.sketching) { endStroke(); planner.setSketching(false); }
     let key;
     let build;
     switch (s.phase) {
@@ -282,6 +407,7 @@
     if (key !== lastKey) {
       lastKey = key;
       app.replaceChildren(header(s), build());
+      updateTools();
       fitField();
       const m = me(s);
       if (m && m.x != null && (newTurn || s.phase === 'planning')) scroller.centerOn(m.x, m.y);

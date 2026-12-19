@@ -57,14 +57,24 @@ window.CtfPlanner = (() => {
    * getMe() → the circle being planned for ({ x, y }), or null when drawing isn't allowed.
    * onChange() is called whenever the draft path or arm changes; onWarn(text) for mistakes.
    */
-  function createPlanner(field, { getMe, onChange, onWarn }) {
+  function createPlanner(field, { getMe, onChange, onWarn, onSketch }) {
     let mode = 'move';
+    let sketching = false; // ✏️ on: dragging draws for teammates instead of planning (onSketch)
     let draft = null; // [[x, y], …]
     let raw = [];
     let arm = null; // [x, y]
     let drawing = false;
 
     function pointer(e) {
+      if (sketching) {
+        const at = field.toField(e.clientX, e.clientY);
+        if (e.type === 'pointerdown') { drawing = true; field.canvas.setPointerCapture?.(e.pointerId); onSketch?.('start', at); }
+        else if (!drawing) return;
+        else if (e.type === 'pointermove') onSketch?.('move', at);
+        else { drawing = false; onSketch?.('end', at); }
+        e.preventDefault();
+        return;
+      }
       const me = getMe();
       if (!me) return;
       const at = field.toField(e.clientX, e.clientY);
@@ -104,6 +114,8 @@ window.CtfPlanner = (() => {
     // The mode only says what a drag changes: the path and the arm are kept together.
     return {
       get mode() { return mode; },
+      get sketching() { return sketching; },
+      setSketching(on) { if (on !== sketching) { sketching = on; drawing = false; } },
       setMode(m) { if (m !== mode) { mode = m; drawing = false; onChange?.(); } },
       reset() { reset(); mode = 'move'; },
       clear() { reset(); },
@@ -125,7 +137,7 @@ window.CtfPlanner = (() => {
       onclick: () => { planner.setMode(m); refresh(); }
     });
     return h('div', { id: 'ctf-controls', class: 'ctf-controls' },
-      h('div', { class: 'ctf-modes' }, modeBtn('move', '✏️ Move'), modeBtn('reach', planner.arm ? '🙌 Arms out ✓' : '🙌 Arms out')),
+      h('div', { class: 'ctf-modes' }, modeBtn('move', '🏃 Move'), modeBtn('reach', planner.arm ? '🙌 Arms out ✓' : '🙌 Arms out')),
       reach
         ? h('div', { class: 'ctf-meter' }, h('div', { class: 'ctf-meter-fill', style: { width: planner.arm ? '100%' : '0%', '--c': color } }),
           h('span', { text: planner.arm ? 'Arms out! Tags anyone who touches them' : 'Drag to aim your arms' }))

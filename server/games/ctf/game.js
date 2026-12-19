@@ -17,6 +17,10 @@ const MAX_PLAYERS = 12;
 const PLAN_MS = 45000;
 const REVEAL_MS = 1000; // screens show everyone's paths before they move
 const AFTER_MS = 900;
+// Team whiteboard limits (drawings are relayed point by point, so keep them bounded).
+const MAX_STROKES = 200;
+const MAX_STROKE_POINTS = 600;
+const MAX_POINTS_PER_MSG = 60;
 const TEAMS = {
   L: { key: 'L', name: 'Red', color: '#ff5d73' },
   R: { key: 'R', name: 'Blue', color: '#4cc9f0' }
@@ -38,6 +42,8 @@ class Room extends BaseRoom {
     this.flags = { L: { carrier: null }, R: { carrier: null } };
     this.paths = new Map(); // locked-in paths this turn
     this.arms = new Map(); // id → arm end point (planned from the start of the turn); moves with the player
+    this.drafts = new Map(); // id → { pts, arm }: a plan still being drawn (teammates see it live)
+    this.drawings = { L: [], R: [] }; // per-team sketches on the field: [{ id, by, color, pts: [[x, y], …] }]
     this.replay = null;
     this.events = []; // the last turn's events, for the TV ticker
     this.winner = null;
@@ -106,6 +112,8 @@ class Room extends BaseRoom {
     this.turn += 1;
     this.paths = new Map();
     this.arms = new Map();
+    this.drafts = new Map();
+    this.drawings = { L: [], R: [] }; // every turn starts with a clean whiteboard
     this.replay = null;
     this.phase = 'planning';
     this.setTimer(dur(PLAN_MS), () => this.playTurn());
@@ -134,8 +142,90 @@ class Room extends BaseRoom {
     const arm = payload?.arm != null ? F.sanitizeArm(payload.arm, at) : null;
     if (arm) this.arms.set(player.id, arm);
     this.paths.set(player.id, path);
+    this.drafts.delete(player.id);
     if (!this.checkAllReady()) this.broadcast();
     return { ok: true };
+  }
+
+  /**
+   * A path or arm still being drawn. It only goes to the player's teammates, as a small
+   * 'teamPaths' event rather than a full state broadcast, since it changes many times a second.
+   */
+  setDraft(player, payload) {
+    if (this.phase !== 'planning' || !this.canMove(player) || this.paths.has(player.id)) return false;
+    const at = this.pos.get(player.id);
+    const path = payload && !payload.clear && payload.path ? F.sanitizePath(payload.path, at, player.team) : null;
+    const arm = payload && !payload.clear && payload.arm != null ? F.sanitizeArm(payload.arm, at) : null;
+    if ((path && path.length > 1) || arm) {
+      this.drafts.set(player.id, { pts: path && path.length > 1 ? path : [{ x: at.x, y: at.y }], arm });
+    } else this.drafts.delete(player.id);
+    for (const q of this.list) {
+      if (q !== player && q.team === player.team && q.socketId) {
+        this.emit(q.socketId, 'teamPaths', { turn: this.turn, teamPaths: this.teamPathsFor(q) });
+      }
+    }
+    return true;
+  }
+
+  /** What `player` sees of their team's plans: locked-in paths, and teammates' drafts. */
+  teamPathsFor(player) {
+    if (this.phase !== 'planning') return [];
+    const out = [];
+    for (const q of this.list) {
+      if (q.team !== player.team) continue;
+      const locked = this.paths.get(q.id);
+      const draft = q !== player && !locked ? this.drafts.get(q.id) : null;
+      const plan = locked ? { pts: locked, arm: this.arms.get(q.id) } : draft;
+      if (!plan) continue;
+      out.push({ id: q.id, pts: plan.pts.map((p) => [p.x, p.y]), arm: plan.arm ? [plan.arm.x, plan.arm.y] : null, locked: Boolean(locked) });
+    }
+    return out;
+  }
+
+  // ---------- team drawings ----------
+  // Players can sketch on the field for their teammates (never the other team or the TV).
+  // Points are in field units, so they line up on every phone whatever its size.
+
+  /** Send a drawing update to everyone else on `player`'s team. */
+  relayDrawing(player, msg) {
+    for (const q of this.list) {
+      if (q !== player && q.team === player.team && q.socketId) this.emit(q.socketId, 'drawing', msg);
+    }
+  }
+
+  addDrawing(player, payload) {
+    if (this.phase !== 'planning' || !TEAMS[player.team]) return false;
+    const key = String(payload?.id ?? '').slice(0, 24);
+    const raw = Array.isArray(payload?.pts) ? payload.pts.slice(0, MAX_POINTS_PER_MSG) : [];
+    const pts = [];
+    for (const p of raw) {
+      const x = Number(p?.[0]);
+      const y = Number(p?.[1]);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      pts.push([Math.round(Math.max(0, Math.min(F.W, x))), Math.round(Math.max(0, Math.min(F.H, y)))]);
+    }
+    if (!key || pts.length === 0) return false;
+    const id = `${player.id}:${key}`;
+    const team = this.drawings[player.team];
+    let stroke = team.find((s) => s.id === id);
+    if (!stroke) {
+      if (team.length >= MAX_STROKES) return { ok: false, error: 'The board is full — clear it first.' };
+      stroke = { id, by: player.id, color: player.color, pts: [] };
+      team.push(stroke);
+    }
+    const room = MAX_STROKE_POINTS - stroke.pts.length;
+    if (room <= 0) return false;
+    const added = pts.slice(0, room);
+    stroke.pts.push(...added);
+    this.relayDrawing(player, { op: 'add', turn: this.turn, id, color: stroke.color, pts: added });
+    return true;
+  }
+
+  clearDrawings(player) {
+    if (!TEAMS[player.team]) return false;
+    this.drawings[player.team] = [];
+    this.relayDrawing(player, { op: 'clear', turn: this.turn, by: player.id });
+    return true;
   }
 
   unsetPath(player) {
@@ -206,6 +296,11 @@ class Room extends BaseRoom {
       case 'player:team': return this.setTeam(player, payload?.team);
       case 'player:path': return this.setPath(player, payload);
       case 'player:unpath': return this.unsetPath(player);
+      case 'player:draft': return this.setDraft(player, payload);
+      case 'player:draw': return this.addDrawing(player, payload);
+      case 'player:drawclear': return this.clearDrawings(player);
+      // The full team board, fetched when a phone (re)joins; live changes come as 'drawing' events.
+      case 'player:drawings': return { ok: true, turn: this.turn, strokes: TEAMS[player.team] ? this.drawings[player.team] : [] };
       default: return false;
     }
   }
@@ -257,13 +352,9 @@ class Room extends BaseRoom {
       onField: this.pos.has(p.id),
       locked: this.paths.has(p.id) && this.phase === 'planning'
     };
-    // Teammates see each other's locked-in paths; the other team (and the TV) don't.
-    v.teamPaths = this.phase === 'planning'
-      ? [...this.paths].filter(([id]) => this.players.get(id)?.team === p.team).map(([id, pts]) => {
-        const arm = this.arms.get(id);
-        return { id, pts: pts.map((q) => [q.x, q.y]), arm: arm ? [arm.x, arm.y] : null };
-      })
-      : [];
+    // Teammates see each other's paths and arms, live while drawing and once locked in;
+    // the other team (and the TV) don't.
+    v.teamPaths = this.teamPathsFor(p);
     return v;
   }
 }

@@ -22,13 +22,13 @@ test('field: split down the middle; flags at the back of each half, centred; jai
     assert.equal(F.sideOf(F.FLAG_HOME[t].x), t);
     assert.equal(F.FLAG_HOME[t].y, F.H / 2, 'flag centred along the half');
     assert.ok(Math.abs(F.FLAG_HOME[t].x - F.MID) > F.MID * 0.8, 'flag near the back line');
-    assert.equal(F.JAILS[t].length, 2, 'two jails per team');
+    assert.equal(F.JAILS[t].length, 1, 'one jail per team');
     for (const [i, j] of F.JAILS[t].entries()) {
       assert.equal(F.sideOf(j.x + j.w / 2), t, 'jail on its own half');
       assert.equal(j.w, j.h, 'jail is square');
       for (let k = 0; k < 6; k++) assert.ok(F.circleTouchesRect(F.jailSpot(t, k, i), 1, j), 'prisoners sit inside');
     }
-    assert.deepEqual(F.JAILS[t].map((j) => j.y), [0, F.H - F.JAIL], 'one against each side line');
+    assert.equal(F.JAILS[t][0].y, 0, 'against the side line');
     for (const spot of F.spawnSpots(t, 6)) {
       assert.equal(F.sideOf(spot.x), t);
       assert.ok(F.JAILS[t].every((j) => !F.circleTouchesRect(spot, F.R * 2, j)), 'nobody starts in or next to a jail');
@@ -72,7 +72,7 @@ test('tags: only in the other half, by an opponent standing in their own half', 
   assert.deepEqual([tag.who, tag.by], ['r', 'b']);
   const out = r.players.find((p) => p.id === 'r');
   assert.ok(out.jailed);
-  assert.ok(F.JAILS.R.some((j) => F.circleTouchesRect(out, 1, j)), 'sent to one of Blue’s jails');
+  assert.ok(F.JAILS.R.some((j) => F.circleTouchesRect(out, 1, j)), 'sent to Blue’s jail');
   assert.ok(!r.players.find((p) => p.id === 'b').jailed);
 
   // On your own half you're safe, even touching an opponent.
@@ -83,34 +83,6 @@ test('tags: only in the other half, by an opponent standing in their own half', 
   const r2 = F.simulate([red2, blue2], noFlags());
   assert.deepEqual(r2.events.map((e) => [e.type, e.who, e.by]), [['tag', 'b', 'r']]);
   assert.ok(!r2.players.find((p) => p.id === 'r').jailed, 'Red is safe on its own half');
-});
-
-test('jail: tagged players go to the jail with fewer prisoners (the nearer one on a tie)', () => {
-  const tagAt = (y, prisoners) => {
-    const red = { id: 'r', team: 'L', x: F.MID - 40, y };
-    red.path = path(red, [F.MID + 100, y]);
-    const blue = { id: 'b', team: 'R', x: F.MID + 60, y, path: null };
-    const jailed = prisoners.map((i, k) => ({ id: `p${k}`, team: 'L', ...F.jailSpot('R', k, i), jailed: true }));
-    const r = F.simulate([red, blue, ...jailed], noFlags());
-    const out = r.players.find((p) => p.id === 'r');
-    assert.ok(out.jailed);
-    return F.JAILS.R.findIndex((j) => F.circleTouchesRect(out, 1, j));
-  };
-  assert.equal(tagAt(200, []), 0, 'empty jails: the nearer one (top)');
-  assert.equal(tagAt(F.H - 200, []), 1, 'empty jails: the nearer one (bottom)');
-  assert.equal(tagAt(200, [0]), 1, 'the top one has a prisoner: go to the bottom one, even though it’s farther');
-  assert.equal(tagAt(F.H - 200, [1, 1, 0]), 0);
-});
-
-test('jail: a teammate touching one jail frees only the prisoners in that jail', () => {
-  const top = F.JAILS.R[0];
-  const inTop = { id: 'p', team: 'L', ...F.jailSpot('R', 0, 0), jailed: true };
-  const inBottom = { id: 'q', team: 'L', ...F.jailSpot('R', 0, 1), jailed: true };
-  const rescuer = { id: 'x', team: 'L', x: top.x - 120, y: top.y + top.h / 2 };
-  rescuer.path = path(rescuer, [top.x + 10, top.y + top.h / 2]);
-  const r = F.simulate([inTop, inBottom, rescuer], noFlags());
-  assert.deepEqual(r.events.find((e) => e.type === 'rescue').freed, ['p']);
-  assert.ok(r.players.find((p) => p.id === 'q').jailed, 'the other jail is untouched');
 });
 
 test('jail: a teammate touching the jail frees everyone in it; they respawn on their side', () => {
@@ -347,4 +319,96 @@ test('over sockets: pick teams, draw paths, play turns', async (t) => {
     const played = await waitFor(host, (s) => s.phase === 'playing' && s.replay?.turn === turn);
     assert.equal(played.replay.paths.length, 3);
   }
+});
+
+test('room: teammates see paths and arms live while they are drawn, not just once locked', () => {
+  const sent = [];
+  const room = new Room('TEST', (socketId, event, data) => sent.push({ socketId, event, data }));
+  const players = ['ann', 'bob', 'cat', 'dan'].map((n) => {
+    const { player } = room.join(n);
+    room.attach(player, `sock-${n}`);
+    return player;
+  });
+  const [ann, bob, cat] = players; // ann & cat are Red, bob & dan Blue
+  assert.equal(cat.team, ann.team);
+  assert.ok(room.start());
+  const at = room.pos.get(ann.id);
+  const dir = ann.team === 'L' ? 1 : -1;
+
+  sent.length = 0;
+  assert.ok(room.setDraft(ann, { path: [[at.x, at.y], [at.x + dir * 60, at.y]], arm: [at.x, at.y - 100] }));
+  // Only the teammate gets it, as a small event.
+  assert.deepEqual(sent.map((m) => [m.socketId, m.event]), [['sock-cat', 'teamPaths']]);
+  const seen = sent[0].data.teamPaths.find((p) => p.id === ann.id);
+  assert.equal(seen.locked, false);
+  assert.equal(seen.pts.length > 1, true);
+  assert.ok(seen.arm);
+  assert.ok(room.playerView(cat).teamPaths.some((p) => p.id === ann.id && !p.locked), 'in the full state too');
+  assert.ok(!room.playerView(bob).teamPaths.some((p) => p.id === ann.id), 'the other team never sees it');
+  assert.ok(!JSON.stringify(room.hostView()).includes('"teamPaths":[{'), 'nor the TV');
+  assert.ok(!room.playerView(ann).teamPaths.some((p) => p.id === ann.id), 'your own draft stays on your phone');
+
+  // Just arms, no path: still shown, from where they stand.
+  room.setDraft(ann, { arm: [at.x, at.y - 100] });
+  assert.deepEqual(room.playerView(cat).teamPaths.find((p) => p.id === ann.id).pts, [[at.x, at.y]]);
+
+  // Clearing takes it away; locking in replaces it with the locked plan.
+  room.setDraft(ann, { clear: true });
+  assert.ok(!room.playerView(cat).teamPaths.some((p) => p.id === ann.id));
+  room.setDraft(ann, { path: [[at.x, at.y], [at.x + dir * 60, at.y]] });
+  assert.ok(room.setPath(ann, { path: [[at.x, at.y], [at.x + dir * 80, at.y]] }).ok);
+  const locked = room.playerView(cat).teamPaths.find((p) => p.id === ann.id);
+  assert.equal(locked.locked, true);
+  assert.equal(room.setDraft(ann, { path: [[at.x, at.y], [at.x + dir * 30, at.y]] }), false, 'no drafts once locked in');
+
+  // A new turn starts with no drafts.
+  room.setDraft(cat, { arm: [0, 0] });
+  for (const p of players) room.setPath(p, { stay: true });
+  assert.equal(room.phase, 'playing');
+  assert.equal(room.drafts.size, 0);
+  room.destroy();
+});
+
+test('room: ✏️ team drawings go to teammates only, and every turn starts with a clean board', () => {
+  const sent = [];
+  const room = new Room('TEST', (socketId, event, data) => sent.push({ socketId, event, data }));
+  const players = ['ann', 'bob', 'cat', 'dan'].map((n) => {
+    const { player } = room.join(n);
+    room.attach(player, `sock-${n}`);
+    return player;
+  });
+  const [ann, bob, cat] = players; // ann & cat are Red, bob & dan Blue
+  assert.equal(room.handleAction('player:draw', ann, { id: 'a', pts: [[10, 10]] }), false, 'not in the lobby');
+  assert.ok(room.start());
+
+  sent.length = 0;
+  assert.ok(room.handleAction('player:draw', ann, { id: 's1', pts: [[100, 200], [120, 210], ['x', 5], [99999, -5]] }));
+  assert.deepEqual(sent.map((m) => [m.socketId, m.event]), [['sock-cat', 'drawing']], 'only the teammate');
+  assert.deepEqual(sent[0].data.pts, [[100, 200], [120, 210], [F.W, 0]], 'bad points dropped, kept on the field');
+  assert.equal(sent[0].data.color, ann.color, 'in the drawer’s colour');
+  room.handleAction('player:draw', ann, { id: 's1', pts: [[130, 220]] }); // more of the same stroke
+
+  // A phone that (re)joins fetches the whole board; the other team's board is separate.
+  const board = room.handleAction('player:drawings', cat);
+  assert.equal(board.strokes.length, 1);
+  assert.equal(board.strokes[0].pts.length, 4);
+  assert.equal(room.handleAction('player:drawings', bob).strokes.length, 0);
+
+  // Locked in or not, you can still draw.
+  room.setPath(ann, { stay: true });
+  assert.ok(room.handleAction('player:draw', ann, { id: 's2', pts: [[5, 5]] }));
+
+  sent.length = 0;
+  assert.ok(room.handleAction('player:drawclear', cat));
+  assert.deepEqual(sent.map((m) => [m.socketId, m.event, m.data.op]), [['sock-ann', 'drawing', 'clear']]);
+  assert.equal(room.handleAction('player:drawings', ann).strokes.length, 0);
+
+  room.handleAction('player:draw', ann, { id: 's3', pts: [[50, 50]] });
+  for (const p of players) room.setPath(p, { stay: true });
+  assert.equal(room.phase, 'playing');
+  assert.equal(room.handleAction('player:draw', ann, { id: 's4', pts: [[50, 50]] }), false, 'not while the turn plays');
+  fireTimer(room);
+  assert.equal(room.phase, 'planning');
+  assert.equal(room.handleAction('player:drawings', ann).strokes.length, 0, 'a new turn wipes the board');
+  room.destroy();
 });

@@ -291,6 +291,27 @@ window.CtfField = (() => {
       });
     }
 
+    /** Team sketches: [{ color, pts: [[x, y], …] }] in field units, with a dark edge so every colour shows on grass. */
+    function drawSketches(strokes) {
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (const pass of ['edge', 'ink']) {
+        for (const s of strokes) {
+          if (!s.pts.length) continue;
+          ctx.strokeStyle = pass === 'edge' ? 'rgba(27,15,59,0.55)' : s.color;
+          ctx.lineWidth = pass === 'edge' ? 11 : 7;
+          ctx.beginPath();
+          ctx.moveTo(s.pts[0][0], s.pts[0][1]);
+          // A single tap still leaves a dot.
+          if (s.pts.length === 1) ctx.lineTo(s.pts[0][0] + 0.1, s.pts[0][1]);
+          for (let i = 1; i < s.pts.length; i++) ctx.lineTo(s.pts[i][0], s.pts[i][1]);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
     /** Arms out: a thick bar from the player's centre with a hand at the end. */
     function drawArm(from, to, team, { alpha = 1, dashed = false } = {}) {
       ctx.save();
@@ -325,6 +346,7 @@ window.CtfField = (() => {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       fieldTransform();
       drawGround();
+      if (extra.sketches?.length) drawSketches(extra.sketches);
       const players = base?.players ?? [];
       for (const arm of extra.arms ?? []) {
         const pl = players.find((p) => p.id === arm.id);
@@ -368,7 +390,7 @@ window.CtfField = (() => {
       const me = base?.players?.find((p) => p.id === base.meId);
       if (me && base?.draft && base.draft.length > 1) paths.push({ id: me.id, pts: base.draft, style: { width: 6 } });
       if (me && base?.draftArm) arms.push({ id: me.id, from: [me.x, me.y], to: base.draftArm });
-      scene(staticPositions(), base?.flags ?? {}, { paths, arms });
+      scene(staticPositions(), base?.flags ?? {}, { paths, arms, sketches: base?.sketches });
     }
 
     // ---------- playback ----------

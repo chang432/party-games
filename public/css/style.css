@@ -915,3 +915,32 @@ button, input, textarea { font: inherit; }
 .bf-lock { padding: 0.7em; }
 .ctf-scroller.whole { flex: 1; justify-content: center; }
 .bf-steps small { font-size: 0.8rem; font-weight: 800; color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase; }
+
+/* ---------- Ping Pong ---------- */
+.logo.pp-logo { color: #4cc9f0; }
+.logo.small.pp-logo { text-shadow: 0 3px 0 #1f6fb5; }
+.pp-canvas { display: block; margin: 0 auto; touch-action: none; }
+.pp-table-wrap { width: 100%; display: flex; justify-content: center; }
+.pp-tv { display: flex; flex-direction: column; align-items: center; gap: 0.6rem; width: 100%; }
+.pp-scoreboard { display: flex; align-items: center; gap: 1.2rem; font-weight: 900; }
+.pp-score-side { display: flex; align-items: center; gap: 0.6rem; }
+.pp-score-side:first-child { flex-direction: row-reverse; }
+.pp-score-name { font-size: 1.6rem; color: var(--c); }
+.pp-score-n { font-size: 3.4rem; font-variant-numeric: tabular-nums; min-width: 1.4em; text-align: center; background: rgba(255,255,255,0.08); border-radius: 14px; }
+.pp-score-dash { font-size: 2.4rem; opacity: 0.5; }
+.pp-serve-dot { color: #ffb627; font-size: 1.1rem; }
+.pp-banner { min-height: 1.6em; font-size: 1.6rem; font-weight: 800; text-align: center; }
+.pp-banner.point { color: #ffb627; }
+.pp-phone { gap: 0.5rem; }
+.pp-status { text-align: center; font-weight: 900; font-size: 1.2rem; min-height: 1.5em; }
+.pp-status.good { color: var(--good, #3ddc97); }
+.pp-status.bad { color: #ff5d73; }
+.pp-feedback { text-align: center; font-weight: 800; min-height: 1.4em; opacity: 0.9; }
+.pp-feedback.good { color: #3ddc97; }
+.pp-feedback.ok { color: #ffb627; }
+.pp-feedback.bad { color: #ff5d73; }
+.pp-feedback.meh { opacity: 0.6; }
+.pp-swing { font-size: 1.6rem; padding: 0.9em; touch-action: manipulation; }
+.pp-swing.small { font-size: 1rem; padding: 0.5em; opacity: 0.75; }
+.pp-note { font-size: 0.9rem; margin: 0; }
+.pp-mini-score { font-weight: 800; }

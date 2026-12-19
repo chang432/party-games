@@ -18,7 +18,8 @@ const GAMES = {
   firstlast: require('./games/firstlast/game').Room,
   ctf: require('./games/ctf/game').Room,
   flipcup: require('./games/flipcup/game').Room,
-  bowfight: require('./games/bowfight/game').Room
+  bowfight: require('./games/bowfight/game').Room,
+  pingpong: require('./games/pingpong/game').Room
 };
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');

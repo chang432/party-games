@@ -9,6 +9,7 @@ Phone-controlled party games for up to 12 players. One screen (TV or laptop) hos
 - **Wheel of Truth or Dare**: everyone writes 2 truths and 2 dares, then takes turns spinning one big wheel of them on the TV.
 - **First and Last**: everyone fills in a "first person to ___ gets to give out a drink" and a "last person to ___ has to take a drink", then they go round one phone at a time.
 - **Capture The Flag**: Red vs Blue, top down. Draw your path on your phone, everyone moves at once, and whoever brings the other team's flag home wins.
+- **Ping Pong**: 1 v 1 table tennis, live. Swing your phone like a paddle when the ball reaches you. Alone? Play the CPU.
 - **Bow Fight**: Red vs Blue archers with a mountain in between. Each turn, walk or line up a shot on your phone (your team sees your arc), then every move and arrow happens at once. Last team standing wins.
 
 ## Sketchy
@@ -181,8 +182,9 @@ server/games/wheel/          Wheel of Truth or Dare rules (lobby → writing →
 server/games/firstlast/      First and Last rules (lobby → writing → reading → … → end)
 server/games/ctf/            Capture The Flag rules (lobby → planning ⇄ playing → … → end); the simulation is in public/ctf/field.js
 server/games/flipcup/        Flip Cup rules (lobby → [picking] → countdown → playing → end); the physics is in public/flipcup/physics.js
+server/games/pingpong/       Ping Pong rules (lobby → playing (serve → flight → … → point) → end), hit timing and the CPU
 public/index.html            Games menu (games are listed in public/js/menu.js)
-public/sketchy/, soccer/, pong/, wheel/, firstlast/, ctf/, flipcup/
+public/sketchy/, soccer/, pong/, wheel/, firstlast/, ctf/, flipcup/, pingpong/
                              Each game's landing page, host screen and phone controller (plain JS, no build step);
                              sketchy/canvas.js renders strokes and captures touch drawing;
                              soccer/pitch.js draws the pitch (landscape on TV, rotated on phones) and plays replays;
@@ -190,7 +192,8 @@ public/sketchy/, soccer/, pong/, wheel/, firstlast/, ctf/, flipcup/
                              wheel/wheel.js draws the wheel and animates each spin onto the slice the server picked;
                              ctf/field.js (field + rules, also used by the server), ctf/draw.js (canvas + turn playback),
                              ctf/planner.js (phone scroller, path/arm drawing) and ctf/solo.js (one-phone practice);
-                             flipcup/physics.js (flick simulation, also used by the server), flipcup/scene.js (table + cup) and flipcup/motion.js (motion flips)
+                             flipcup/physics.js (flick simulation, also used by the server), flipcup/scene.js (table + cup) and flipcup/motion.js (motion flips);
+                             pingpong/table.js (table, ball flight + sounds, TV and phone views) and pingpong/swing.js (motion swings)
 public/css, js/              Styles and DOM helpers shared by every game
 test/                        Unit + end-to-end tests that play full games with simulated players
 
@@ -216,3 +219,16 @@ Game state lives in memory, so restarting the container (including during a depl
 8. **Winning:** the last team with anyone standing wins. If the last archers on both teams go down in the same turn, it's a draw. The end screen shows each player's hits, headshots, knockouts, damage and steps walked.
 
 The terrain, the rules and the turn simulation live in `public/bowfight/world.js`, which both the server (it runs the turn) and the screens (they draw the map and play the turn back) load. Maps come from a seed, so only the seed is sent to the screens. `public/bowfight/mockup.html` is the original single-player mockup, kept for tuning.
+
+## Ping Pong
+
+1. Open **Ping Pong** from the menu (or `/pingpong/host`). 1 v 1: the first two players to join play each other. If only one person joins, they play the **CPU**.
+2. **Swing your phone like a paddle.** Your phone shows the table with your end at the bottom. When the ball comes at you, a **hit zone** lights up green near your end: swing while it's green. Your phone buzzes when the ball bounces on your side (on phones that can vibrate), so you can keep your eyes on the TV.
+   - **Timing aims the shot:** swing early and it goes one way, late and it goes the other. Right in the middle is "Perfect!" and goes back down the middle.
+   - **Swing speed is power:** a harder swing sends a faster ball, which is harder for the other player to time. Rallies also speed up the longer they go.
+   - **Too early** (before the zone): your paddle locks for a moment, so flailing doesn't work. Don't swing at all and the ball goes past you: their point.
+   - After each swing your phone shows how it went, e.g. "Perfect! · power 104%".
+3. **Serving:** the server swings to serve (or it goes by itself after 10 s). Serve changes every 2 points, and every point at 6–6. First to **7**, win by 2.
+4. **Motion needs HTTPS.** On iPhone, tap **📱 Turn on motion swings** once. Android needs no tap. Without motion (plain `http://`, or a computer), tap the big **🏓 SWING** button or press the space bar.
+
+The server decides every hit: a swing counts when it reaches the server inside the window around the ball's arrival (380 ms early to 260 ms late). The swing detector is in `public/pingpong/swing.js`: `IDEAL_PEAK` sets what counts as a 100% swing, and `START` how hard a movement has to be to count as a swing at all.

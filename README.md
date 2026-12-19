@@ -5,7 +5,7 @@ Phone-controlled party games for up to 12 players. One screen (TV or laptop) hos
 - **Sketchy**: everyone writes 2 things to draw, then players take turns drawing one on their phone, live on the big screen, while everyone else races to guess it.
 - **Turn-Based Soccer**: two teams of pucks and a ball. Everyone aims on their phone, then all the moves play out at once.
 - **Beer Pong**: Red vs Blue throw ping-pong balls at one waste basket against the clock, with new wind every throw.
-- **Flip Cup**: Red vs Blue relay race: flick on your phone to flip the cup face down 3 times, then the next teammate goes. Same spot in the order, same wind.
+- **Flip Cup**: Red vs Blue relay race: flick on your phone (swipe, or jerk the phone up) to flip the cup face down 3 times, then the next teammate goes. Same spot in the order, same wind.
 - **Wheel of Truth or Dare**: everyone writes 2 truths and 2 dares, then takes turns spinning one big wheel of them on the TV.
 - **First and Last**: everyone fills in a "first person to ___ gets to give out a drink" and a "last person to ___ has to take a drink", then they go round one phone at a time.
 - **Capture The Flag**: Red vs Blue, top down. Draw your path on your phone, everyone moves at once, and whoever brings the other team's flag home wins.
@@ -92,6 +92,8 @@ The throw physics is in `server/games/pong/physics.js`: gravity, wind strength, 
 2. **Order:** when the game starts, each team gets a random order, shown on the TV and on each phone during a 6-second countdown.
    **Uneven teams:** the smaller team's captain 👑 (its first player still connected, marked on the TV) picks on their phone who goes twice. If it's short by more than one, they pick that many extra turns, at most 2 per teammate more than everyone else. The extra turns go at the end of the order. A team of one just goes every time, and if the captain doesn't pick within 45 seconds it's picked at random.
 3. **Flipping:** both teams race at the same time. The player up on each team gets the cup on their phone and flicks up to flip it from face up to face down. The flick's speed sets the spin: too soft and it lands face up again, too hard and it over-rotates. A miss just resets the cup.
+
+   **📱 Motion flips:** instead of swiping, hold your phone like the cup and jerk it straight up, fast. The phone measures how fast it moved up, and that sets the flick's power. About 1.8 m/s is a perfect flip with no wind. Each result shows the power you used (100% is perfect), so you can learn the speed. It works whichever way you hold the phone. Stopping a downward move or wobbling the phone doesn't count. On iPhone, tap **📱 Turn on motion flips** once (on your turn or while waiting) to allow motion access. Android needs no tap. Motion needs the site on **HTTPS**. Over plain `http://` (like the local LAN link) only swiping works. Hold on tight! The detector is in `public/flipcup/motion.js`, and `IDEAL_SPEED` there changes how hard you need to flick.
 4. **3 flips each:** after 3 successful flips, the next player in the order is up (their phone buzzes). If the player up has disconnected, any teammate can flip for them.
 5. **Wind:** each spot in the order has its own wind (up to 18 mph), and **the same spot on both teams gets the same wind**. Wind blowing right adds spin, so flick softer; wind blowing left takes spin away, so flick harder.
 6. **Winning:** the first team through its whole order wins.
@@ -188,7 +190,7 @@ public/sketchy/, soccer/, pong/, wheel/, firstlast/, ctf/, flipcup/
                              wheel/wheel.js draws the wheel and animates each spin onto the slice the server picked;
                              ctf/field.js (field + rules, also used by the server), ctf/draw.js (canvas + turn playback),
                              ctf/planner.js (phone scroller, path/arm drawing) and ctf/solo.js (one-phone practice);
-                             flipcup/physics.js (flick simulation, also used by the server) and flipcup/scene.js (table + cup)
+                             flipcup/physics.js (flick simulation, also used by the server), flipcup/scene.js (table + cup) and flipcup/motion.js (motion flips)
 public/css, js/              Styles and DOM helpers shared by every game
 test/                        Unit + end-to-end tests that play full games with simulated players
 

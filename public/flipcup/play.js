@@ -159,6 +159,29 @@
     pad.addEventListener('pointercancel', () => { track = null; });
   }
 
+  // Motion flips: jerk the phone straight up (see motion.js). Swiping still works too.
+  const canFlick = () => Boolean(state?.me.myTurn) && !flipping && !myProg(state).busy;
+  FlipMotion.setHandler((m) => {
+    if (!canFlick()) return;
+    navigator.vibrate?.(30);
+    doFlick({ p: m.p, dir: 1, vx: m.vx });
+  });
+  FlipMotion.onLive(() => updateStatus());
+
+  /** iPhone needs a tap to allow motion; shows nothing once it's allowed (or impossible). */
+  function motionButton() {
+    if (!FlipMotion.needsPermission) return null;
+    const btn = h('button', {
+      class: 'btn block fc-motion-btn', type: 'button', text: '📱 Turn on motion flips',
+      onclick: async () => {
+        const ok = await FlipMotion.request();
+        btn.replaceWith(ok ? h('p', { class: 'center muted', text: 'Motion flips on ✓' }) : h('p', { class: 'center muted', text: 'Motion not allowed: swipe up to flip instead.' }));
+        updateStatus();
+      }
+    });
+    return btn;
+  }
+
   function doFlick(flick) {
     const s = state;
     flipping = true;
@@ -168,7 +191,7 @@
     const sc = ensureScene();
     sc.play(sim.frames, sim.fps, () => {
       const v = FlipCup.verdict(server || sim);
-      flash.replaceChildren(v.title, h('small', { text: v.sub }));
+      flash.replaceChildren(v.title, h('small', { text: v.sub }), h('small', { text: `Power ${Math.round(flick.p * 100)}% (100% is perfect)` }));
       flash.classList.toggle('good', (server || sim).result === 'flip');
       flash.hidden = false;
       if ((server || sim).result === 'flip') navigator.vibrate?.(60);
@@ -200,7 +223,11 @@
     const prog = myProg(s);
     st.replaceChildren(`Flip ${Math.min(prog.flips + 1, s.flipsEach)} of ${s.flipsEach} `, dots(prog.flips, s.flipsEach));
     const hint = $('#fc-hint');
-    if (hint) hint.textContent = flipping || prog.busy ? '' : 'Flick up to flip the cup face down';
+    if (hint) {
+      hint.textContent = flipping || prog.busy ? ''
+        : FlipMotion.live ? 'Jerk your phone straight up, fast, to flip! (or swipe up) Hold on tight!'
+        : 'Flick up to flip the cup face down';
+    }
   }
 
   // ---------- pieces ----------
@@ -310,7 +337,8 @@
       h('div', { class: 'fc-turn', text: s.me.subbing ? `Flipping for ${byId(s, myProg(s).current)?.name ?? 'your teammate'}!` : 'Your turn!' }),
       windLine(myWind(s)),
       pad,
-      h('div', { id: 'fc-status', class: 'fc-status' })
+      h('div', { id: 'fc-status', class: 'fc-status' }),
+      motionButton()
     );
   }
 
@@ -332,6 +360,7 @@
       h('h2', { class: 'center', text: title }),
       !teamDone && h('p', { class: 'center fc-now' }, 'Now flipping: ', h('b', { style: { color: team.color }, text: up?.name ?? '?' }), ' ', dots(prog.flips, s.flipsEach)),
       sub,
+      motionButton(),
       h('div', { class: 'fc-race' },
         ['L', 'R'].map((t) => {
           const done = Math.min(s.progress[t].leg, legs);

@@ -327,23 +327,18 @@
       }
     }
 
-    /** The full arc of a shot. Mine is solid white; teammates' are in their colour (dashed while still aiming). */
+    /** The start of a shot's arc, fading out: where it goes after that is up to the archer to judge.
+        Mine is white; teammates' are in their colour (every other dot while they're still aiming). */
     function drawArc(a, aim, color, dashed) {
-      const pts = W.arc(terrain, a.x, aim);
+      const pts = W.arc(terrain, a.x, aim, W.PREVIEW_T);
       ctx.fillStyle = color;
       const r = Math.max(3, px(2.2));
-      const every = dashed ? 2 : 1;
       pts.forEach(([x, y], i) => {
-        if (i % every) return;
-        ctx.globalAlpha = dashed ? 0.7 : 0.9;
+        if (i === 0 || (dashed && i % 2)) return;
+        ctx.globalAlpha = (dashed ? 0.75 : 0.95) * (1 - i / (pts.length + 1));
         ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
       });
       ctx.globalAlpha = 1;
-      // Where it lands.
-      const [ex, ey] = pts[pts.length - 1];
-      ctx.strokeStyle = color; ctx.lineWidth = Math.max(3, px(2));
-      const m = Math.max(10, px(7));
-      ctx.beginPath(); ctx.moveTo(ex - m, ey - m); ctx.lineTo(ex + m, ey + m); ctx.moveTo(ex + m, ey - m); ctx.lineTo(ex - m, ey + m); ctx.stroke();
     }
 
     function drawStuck(list, shown) {

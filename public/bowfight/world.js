@@ -16,6 +16,7 @@
   const DT = 1 / 240; // physics step
   const FPS = 30; // arrow samples per second in a replay
   const MAX_FLIGHT = 12; // seconds before an arrow is given up on
+  const PREVIEW_T = 0.35; // seconds of flight the aiming preview shows (the rest is up to you)
   const STEPS_PER_TURN = 5;
   const STEP_PX = 40;
   const STEP_TIME = 0.3; // seconds per step while a turn plays
@@ -137,16 +138,16 @@
     return { x: sx, y: sy, vx: d.x * aim.power * MAX_V, vy: d.y * aim.power * MAX_V };
   }
 
-  /** The arc an aim makes (ignoring archers), as points every 1/20 s, until it hits the ground. */
-  function arc(terrain, x, aim) {
+  /** The arc an aim makes (ignoring archers), as points every 1/30 s, for maxT seconds or until it hits the ground. */
+  function arc(terrain, x, aim, maxT = MAX_FLIGHT) {
     let { x: px, y: py, vx, vy } = launch(terrain, x, aim);
     const pts = [[px, py]];
     const dt = 1 / 60;
-    for (let k = 1; k < MAX_FLIGHT * 60; k++) {
+    for (let k = 1; k <= maxT * 60; k++) {
       vy += G * dt; px += vx * dt; py += vy * dt;
       if (py >= groundY(terrain, px)) { pts.push([px, groundY(terrain, px)]); break; }
       if (px < -600 || px > WORLD_W + 600) { pts.push([px, py]); break; }
-      if (k % 3 === 0) pts.push([px, py]);
+      if (k % 2 === 0) pts.push([px, py]);
     }
     return pts;
   }
@@ -298,7 +299,7 @@
   }
 
   return {
-    WORLD_W, WORLD_H, G, MAX_V, DT, FPS, STEPS_PER_TURN, STEP_PX, STEP_TIME, MAX_CLIMB, EDGE,
+    WORLD_W, WORLD_H, G, MAX_V, DT, FPS, PREVIEW_T, STEPS_PER_TURN, STEP_PX, STEP_TIME, MAX_CLIMB, EDGE,
     HP_MAX, DAMAGE, MIN_ANGLE, MAX_ANGLE, MIN_POWER, TEAMS, SAMPLE, N,
     rng, makeTerrain, groundY, spawnSpots, blocked, allowedSteps, walkX, launch, arc, hitPart,
     sanitizePlan, simulate, winnerOf

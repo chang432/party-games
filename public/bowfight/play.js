@@ -230,20 +230,25 @@
     changed();
   }
 
-  function planStep(dir) {
+  /** Plan `want` steps (negative = left). If the way is blocked, stop at the last step that can be walked. */
+  function setSteps(want) {
     const s = state;
     if (!canPlan(s) || mode !== 'move') return;
     const m = meP(s);
-    if (steps !== 0 && Math.sign(steps) !== dir) steps += dir;
-    else if (Math.abs(steps) >= W.STEPS_PER_TURN) return say(`${W.STEPS_PER_TURN} steps max`);
-    else {
-      const why = W.blocked(view.terrain, m.x + steps * W.STEP_PX, dir);
-      if (why) return say(`🚫 ${why}`);
-      steps += dir;
-    }
-    const end = m.x + steps * W.STEP_PX;
-    view.centerOn(end, 0.5);
+    want = Math.max(-W.STEPS_PER_TURN, Math.min(W.STEPS_PER_TURN, Math.round(want)));
+    const ok = W.allowedSteps(view.terrain, m.x, want);
+    if (ok !== want) say(`🚫 ${W.blocked(view.terrain, m.x + ok * W.STEP_PX, Math.sign(want))}`);
+    if (ok === steps) { refreshReadouts(); return; } // snap the slider back
+    steps = ok;
+    view.centerOn(m.x + steps * W.STEP_PX, 0.5);
     changed();
+  }
+
+  /** How far the slider can go each way from where I stand (the rest of it is shaded). */
+  function reach() {
+    const m = state && meP(state);
+    if (!m?.inGame || !view.terrain) return { lo: -W.STEPS_PER_TURN, hi: W.STEPS_PER_TURN };
+    return { lo: W.allowedSteps(view.terrain, m.x, -W.STEPS_PER_TURN), hi: W.allowedSteps(view.terrain, m.x, W.STEPS_PER_TURN) };
   }
 
   function nudge(what, d) {
@@ -296,6 +301,24 @@
       h('button', { class: 'bf-nudge', text: '+', 'aria-label': `More ${label}`, onclick: onPlus }));
   }
 
+  // Drag left or right to plan up to 5 steps that way; the middle is "stay put".
+  function moveSlider() {
+    const n = W.STEPS_PER_TURN;
+    const input = h('input', {
+      type: 'range', id: 'bf-move', class: 'bf-move-range', min: -n, max: n, step: 1, value: steps,
+      'aria-label': 'Steps to walk: left is negative, right is positive'
+    });
+    input.addEventListener('input', () => setSteps(Number(input.value)));
+    const { lo, hi } = reach();
+    const pct = (v) => `${((v + n) / (2 * n)) * 100}%`;
+    input.style.setProperty('--lo', pct(lo));
+    input.style.setProperty('--hi', pct(hi));
+    return h('div', { class: 'bf-move' },
+      h('div', { class: 'bf-steps' }, h('b', { id: 'bf-steps' }), h('small', { id: 'bf-steps-label' })),
+      input,
+      h('div', { class: 'bf-move-ticks' }, Array.from({ length: 2 * n + 1 }, (_, i) => h('span', { text: i === 0 ? '◀' : i === 2 * n ? '▶' : i === n ? '0' : '' }))));
+  }
+
   function controls(s) {
     if (s.phase === 'playing') return h('div', { id: 'bf-controls', class: 'bf-controls' });
     if (!s.me.alive) {
@@ -316,16 +339,25 @@
         ? h('div', { class: 'bf-row' },
           stepper('bf-ang', 'Angle', () => nudge('angle', -1), () => nudge('angle', 1)),
           stepper('bf-pow', 'Power', () => nudge('power', -0.01), () => nudge('power', 0.01)))
-        : h('div', { class: 'bf-row' },
-          h('button', { class: 'bf-step', text: '◀', 'aria-label': 'Plan a step left', onclick: () => planStep(-1) }),
-          h('div', { class: 'bf-steps' }, h('b', { id: 'bf-steps' }), h('small', { id: 'bf-steps-label' })),
-          h('button', { class: 'bf-step', text: '▶', 'aria-label': 'Plan a step right', onclick: () => planStep(1) })),
+        : moveSlider(),
       h('button', { class: 'btn block bf-lock', text: '🔒 Lock in', onclick: lockIn }));
   }
 
-  function refreshControls() {
+  // Rebuilt only when what they show changes, so a state update (a teammate locking in, say)
+  // never swaps the slider out from under a finger that's dragging it.
+  let controlsSig = '';
+  function refreshControls(force) {
     const old = $('#bf-controls');
-    if (old && state) { old.replaceWith(controls(state)); refreshReadouts(); refreshHint(); }
+    if (!old || !state) return;
+    const s = state;
+    const team = s.players.filter((p) => p.team === s.me.team && p.inGame && p.hp > 0 && p.connected);
+    const m = meP(s);
+    const sig = [s.phase, s.turn, s.me.alive, s.me.locked, mode, m?.x, team.length, team.filter((p) => p.locked).length].join('|');
+    if (!force && sig === controlsSig && old.isConnected) { refreshReadouts(); refreshHint(); return; }
+    controlsSig = sig;
+    old.replaceWith(controls(s));
+    refreshReadouts();
+    refreshHint();
   }
 
   function refreshReadouts() {
@@ -335,6 +367,8 @@
     if (pow) pow.textContent = `${Math.round(aim.power * 100)}%`;
     const st = $('#bf-steps');
     if (st) st.textContent = steps > 0 ? `${steps} ▶` : steps < 0 ? `◀ ${-steps}` : '0';
+    const range = $('#bf-move');
+    if (range && Number(range.value) !== steps) range.value = steps;
     const sl = $('#bf-steps-label');
     if (sl) sl.textContent = steps ? `step${Math.abs(steps) > 1 ? 's' : ''} ${steps > 0 ? 'right' : 'left'}` : 'stay put';
   }
@@ -347,7 +381,7 @@
     el.textContent = flash
       || (s.phase === 'playing' ? 'Here we go!'
         : !s.me.alive || s.me.locked ? ''
-          : mode === 'move' ? `Tap ◀ ▶ to plan up to ${W.STEPS_PER_TURN} steps`
+          : mode === 'move' ? `Drag the slider to plan up to ${W.STEPS_PER_TURN} steps`
             : 'Drag on the map to pull back the bow');
   }
 
@@ -382,6 +416,7 @@
       h('div', { class: 'bf-scroll' }, h('canvas', { id: 'bf-mini' }), input),
       h('div', { id: 'bf-hint', class: 'bf-hint' }),
       controls(s));
+    controlsSig = '';
     ro.disconnect();
     ro.observe(wrap);
     return main;
@@ -476,8 +511,8 @@
     if (e.key === 'm') setMode('move');
     else if (e.key === 's') setMode('shoot');
     else if (e.key === 'Enter') lockIn();
-    else if (mode === 'move' && e.key === 'ArrowLeft') planStep(-1);
-    else if (mode === 'move' && e.key === 'ArrowRight') planStep(1);
+    else if (mode === 'move' && e.key === 'ArrowLeft') setSteps(steps - 1);
+    else if (mode === 'move' && e.key === 'ArrowRight') setSteps(steps + 1);
     else if (mode === 'shoot' && e.key === 'ArrowLeft') nudge('angle', big * aim.face);
     else if (mode === 'shoot' && e.key === 'ArrowRight') nudge('angle', -big * aim.face);
     else if (mode === 'shoot' && e.key === 'ArrowUp') nudge('power', 0.01 * big);

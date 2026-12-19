@@ -112,7 +112,7 @@
     const v = n % 100;
     return `${n}${['th', 'st', 'nd', 'rd'][(v - 20) % 10] || ['th', 'st', 'nd', 'rd'][v] || 'th'}`;
   };
-  const tierChip = (tier) => h('span', { class: `fi-chip${tier === 7 ? ' god' : ''}`, style: { '--c': S.TIERS[tier].color }, text: S.TIERS[tier].name });
+  const tierChip = (tier) => h('span', { class: `fi-chip${tier === S.GOD ? ' god' : ''}`, style: { '--c': S.TIERS[tier].color }, text: S.TIERS[tier].name });
 
   function header(s) {
     const m = meP(s);
@@ -229,7 +229,7 @@
     const fish = mine ? [...mine.fish].sort((a, b) => b - a) : [];
     const m = meP(s);
     return screen(
-      h('div', { class: 'big-emoji', text: fish.length ? (fish[0] >= 6 ? '🤩' : '🐟') : '🫧' }),
+      h('div', { class: 'big-emoji', text: fish.length ? (fish[0] >= S.GOD - 1 ? '🤩' : '🐟') : '🫧' }),
       h('h2', { class: 'center', text: fish.length ? `+${mine.points} points` : 'Empty hook' }),
       h('div', { class: 'fi-chips center-chips' },
         fish.length ? fish.map(tierChip) : h('span', { class: 'muted', text: mine?.bottomed ? 'You touched the bottom without a bite.' : 'Nothing bit this time.' })),

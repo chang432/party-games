@@ -39,7 +39,7 @@
     return qrImg;
   }
 
-  const tierChip = (tier) => h('span', { class: `fi-chip${tier === 7 ? ' god' : ''}`, style: { '--c': S.TIERS[tier].color }, text: S.TIERS[tier].name });
+  const tierChip = (tier) => h('span', { class: `fi-chip${tier === S.GOD ? ' god' : ''}`, style: { '--c': S.TIERS[tier].color }, text: S.TIERS[tier].name });
   const ranked = (s) => s.players.filter((p) => p.inGame).sort((a, b) => (b.points - a.points) || (b.best - a.best) || (b.fish - a.fish));
 
   function top(s) {

@@ -257,7 +257,7 @@
 
     // ---------- fish, boats and hooks ----------
 
-    const tierColor = (tier, t) => (tier === 7 ? `hsl(${(t * 140) % 360}, 95%, 72%)` : S.TIERS[tier].color);
+    const tierColor = (tier, t) => (tier === S.GOD ? `hsl(${(t * 140) % 360}, 95%, 72%)` : S.TIERS[tier].color);
 
     function drawFish(cx, cy, f, t, dir, angle = 0) {
       const L = px(f.len);
@@ -267,9 +267,9 @@
       ctx.translate(cx, cy);
       if (angle) ctx.rotate(angle);
       ctx.scale(dir, 1);
-      if (f.tier >= 5) {
+      if (f.tier >= S.GOD - 2) {
         ctx.shadowColor = color;
-        ctx.shadowBlur = (f.tier - 4) * (tv ? 7 : 5);
+        ctx.shadowBlur = (f.tier - S.GOD + 3) * (tv ? 7 : 5);
       }
       const wag = Math.sin(t * (8 + f.tier) + f.id) * 0.18;
       ctx.fillStyle = color;
@@ -296,7 +296,7 @@
       ctx.fillStyle = '#10142a';
       ctx.beginPath(); ctx.arc(L * 0.32, -H * 0.08, Math.max(0.8, H * 0.075), 0, Math.PI * 2); ctx.fill();
       ctx.restore();
-      if (f.tier >= 6) sparkle(cx, cy, f, t);
+      if (f.tier >= S.GOD - 1) sparkle(cx, cy, f, t);
     }
 
     function sparkle(cx, cy, f, t) {

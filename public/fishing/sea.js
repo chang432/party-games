@@ -27,15 +27,18 @@
   // Rarer fish are smaller, faster, worth more and live deeper. `from` is the shallowest depth
   // (as a fraction of the sea) where each kind can turn up; `odds` makes the top kinds scarcer still.
   const TIERS = [
-    { key: 'basic', name: 'Basic', color: '#a9b8c9', points: 1, len: 88, speed: 45, from: 0 },
-    { key: 'common', name: 'Common', color: '#7bd389', points: 2, len: 76, speed: 58, from: 0 },
-    { key: 'uncommon', name: 'Uncommon', color: '#4cc9f0', points: 4, len: 66, speed: 72, from: 0.1 },
-    { key: 'rare', name: 'Rare', color: '#5b7cff', points: 8, len: 56, speed: 90, from: 0.22 },
-    { key: 'superrare', name: 'Super Rare', color: '#b388ff', points: 15, len: 47, speed: 110, from: 0.36 },
-    { key: 'epic', name: 'Epic', color: '#ff5dd8', points: 30, len: 39, speed: 135, from: 0.5, odds: 0.85 },
-    { key: 'legendary', name: 'Legendary', color: '#ffb627', points: 60, len: 32, speed: 165, from: 0.64, odds: 0.55 },
-    { key: 'godlike', name: 'Godlike', color: '#ffffff', points: 125, len: 26, speed: 200, from: 0.78, odds: 0.22 }
+    // Useless: the biggest, slowest fish in the sea. Worth nothing, but it still bites and ends your dive.
+    { key: 'useless', name: 'Useless', color: '#8f8466', points: 0, len: 112, speed: 55, from: 0, odds: 2.2 },
+    { key: 'basic', name: 'Basic', color: '#a9b8c9', points: 1, len: 88, speed: 72, from: 0 },
+    { key: 'common', name: 'Common', color: '#7bd389', points: 2, len: 76, speed: 92, from: 0 },
+    { key: 'uncommon', name: 'Uncommon', color: '#4cc9f0', points: 4, len: 66, speed: 115, from: 0.1 },
+    { key: 'rare', name: 'Rare', color: '#5b7cff', points: 8, len: 56, speed: 144, from: 0.22 },
+    { key: 'superrare', name: 'Super Rare', color: '#b388ff', points: 15, len: 47, speed: 176, from: 0.36 },
+    { key: 'epic', name: 'Epic', color: '#ff5dd8', points: 30, len: 39, speed: 216, from: 0.5, odds: 0.85 },
+    { key: 'legendary', name: 'Legendary', color: '#ffb627', points: 60, len: 32, speed: 264, from: 0.64, odds: 0.55 },
+    { key: 'godlike', name: 'Godlike', color: '#ffffff', points: 125, len: 26, speed: 320, from: 0.78, odds: 0.22 }
   ];
+  const GOD = TIERS.length - 1; // the rarest kind (Godlike)
   const fishH = (tier) => TIERS[tier].len * 0.46;
 
   function mulberry32(a) {
@@ -50,7 +53,11 @@
   /** How likely each kind of fish is at depth fraction d (0 = surface, 1 = sea floor). */
   function tierWeights(d) {
     const centre = d * 7.3; // the "typical" fish gets one kind rarer every ~14% of depth
-    return TIERS.map((t, k) => (d < t.from ? 0 : Math.exp(-((k - centre) ** 2) / 2.4) * 0.68 ** k * (t.odds ?? 1)));
+    // r counts kinds from Basic (Useless sits one below it, mostly in the shallows).
+    return TIERS.map((t, k) => {
+      const r = k - 1;
+      return d < t.from ? 0 : Math.exp(-((r - centre) ** 2) / 2.4) * 0.68 ** r * (t.odds ?? 1);
+    });
   }
 
   /** Every fish in a round's sea: { id, tier, y, x0, dir, v, len, h }. Same seed, same fish. */
@@ -149,7 +156,7 @@
 
   return {
     W, DEPTH, MARGIN, SPAN, FIRST_FISH, LAST_FISH, CAST_S, SINK_V, REEL_V, STEER_V, HOOK_R, HOOK_EDGE,
-    ROUND_MAX_S, SUBSTEP, TIERS,
+    ROUND_MAX_S, SUBSTEP, TIERS, GOD,
     mulberry32, tierWeights, makeFish, fishX, touches, clampX, startX, newHook, step, pointsFor
   };
 });

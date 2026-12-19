@@ -31,7 +31,7 @@ test('the sea: same seed, same fish; rarer fish are smaller, faster, worth more 
     const [a, b] = [S.TIERS[k - 1], S.TIERS[k]];
     assert.ok(b.len < a.len && b.speed > a.speed && b.points > a.points && b.from >= a.from, `${b.name} vs ${a.name}`);
   }
-  assert.deepEqual(S.TIERS.map((t) => t.name), ['Basic', 'Common', 'Uncommon', 'Rare', 'Super Rare', 'Epic', 'Legendary', 'Godlike']);
+  assert.deepEqual(S.TIERS.map((t) => t.name), ['Useless', 'Basic', 'Common', 'Uncommon', 'Rare', 'Super Rare', 'Epic', 'Legendary', 'Godlike']);
   // Average rarity climbs with depth, and nothing turns up shallower than its tier allows.
   const bands = [[], [], [], []];
   for (let seed = 1; seed <= 200; seed++) {
@@ -130,7 +130,7 @@ test('a room plays its rounds: cast → fishing → results → … → end, wit
 
   // A sea with just one Godlike fish, sitting right under ANN's hook, so the round has a known catch.
   const fid = 0;
-  room.fish = [{ id: fid, tier: 7, y: 400, x0: hooks.get(ann.id).x + S.MARGIN, dir: 1, v: 0, len: 26, h: 12 }];
+  room.fish = [{ id: fid, tier: S.GOD, y: 400, x0: hooks.get(ann.id).x + S.MARGIN, dir: 1, v: 0, len: 26, h: 12 }];
 
   while (room.phase === 'cast') room.step(DT);
   assert.equal(room.phase, 'fishing');
@@ -139,9 +139,9 @@ test('a room plays its rounds: cast → fishing → results → … → end, wit
   assert.equal(room.phase, 'results');
   assert.ok(room.caught.some((c) => c.fid === fid && c.by === ann.id), 'ANN caught the Godlike fish');
   const annRound = room.lastRound.find((r) => r.id === ann.id);
-  assert.ok(annRound.fish.includes(7));
+  assert.ok(annRound.fish.includes(S.GOD));
   assert.ok(room.totals.get(ann.id).points >= 125);
-  assert.equal(room.totals.get(ann.id).best, 7);
+  assert.equal(room.totals.get(ann.id).best, S.GOD);
   assert.ok(sent.some((m) => m.event === 'tick'), 'hooks went out as ticks');
 
   // The views: everyone sees the scores; ticks carry the hooks.
@@ -215,4 +215,25 @@ test('sockets: join, start, steer and receive ticks', async () => {
     for (const room of rooms.values()) room.destroy();
     server.close();
   }
+});
+
+test('player count: one player can play alone; the room holds up to 12', () => {
+  const { room, players: [solo] } = makeRoom(['SOLO']);
+  assert.equal(room.hostView().canStart, true, 'one player can start');
+  assert.ok(room.start());
+  assert.equal(room.hooks.size, 1);
+  let guard = 0;
+  while (room.phase !== 'results' && guard++ < 3000) room.step(DT);
+  assert.equal(room.phase, 'results');
+  assert.ok(room.lastRound.some((r) => r.id === solo.id));
+  room.destroy();
+
+  const big = makeRoom(Array.from({ length: 12 }, (_, i) => `P${i}`));
+  assert.equal(big.room.players.size, 12);
+  assert.equal(big.room.join('ONEMORE').error, 'That room is full.');
+  assert.ok(big.room.start());
+  assert.equal(big.room.hooks.size, 12);
+  const xs = [...big.room.hooks.values()].map((k) => k.x);
+  assert.equal(new Set(xs).size, 12, 'every hook starts in its own spot');
+  big.room.destroy();
 });

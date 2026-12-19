@@ -1,0 +1,218 @@
+'use strict';
+
+process.env.TIME_SCALE = '0.01'; // must be set before the game modules load
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { io: connect } = require('socket.io-client');
+const { createServer } = require('../server/index');
+const { Room } = require('../server/games/fishing/game');
+const S = require('../public/fishing/sea');
+
+const DT = 0.05;
+
+/** A room with players, stepped by hand (no real-time loop). */
+function makeRoom(names = ['ANN', 'BOB']) {
+  const sent = [];
+  const room = new Room('TEST', (to, event, payload) => sent.push({ to, event, payload }));
+  room.manual = true;
+  const players = names.map((n, i) => {
+    const { player } = room.join(n);
+    room.attach(player, `s${i}`);
+    return player;
+  });
+  return { room, players, sent };
+}
+
+test('the sea: same seed, same fish; rarer fish are smaller, faster, worth more and deeper', () => {
+  assert.deepEqual(S.makeFish(99), S.makeFish(99));
+  assert.notDeepEqual(S.makeFish(99), S.makeFish(100));
+  for (let k = 1; k < S.TIERS.length; k++) {
+    const [a, b] = [S.TIERS[k - 1], S.TIERS[k]];
+    assert.ok(b.len < a.len && b.speed > a.speed && b.points > a.points && b.from >= a.from, `${b.name} vs ${a.name}`);
+  }
+  assert.deepEqual(S.TIERS.map((t) => t.name), ['Basic', 'Common', 'Uncommon', 'Rare', 'Super Rare', 'Epic', 'Legendary', 'Godlike']);
+  // Average rarity climbs with depth, and nothing turns up shallower than its tier allows.
+  const bands = [[], [], [], []];
+  for (let seed = 1; seed <= 200; seed++) {
+    for (const f of S.makeFish(seed)) {
+      assert.ok(f.y / S.DEPTH >= S.TIERS[f.tier].from, `a ${S.TIERS[f.tier].name} fish at ${f.y}`);
+      assert.ok(f.y >= S.FIRST_FISH && f.y <= S.LAST_FISH);
+      bands[Math.min(3, Math.floor((f.y / S.DEPTH) * 4))].push(f.tier);
+    }
+  }
+  const avg = bands.map((b) => b.reduce((s, x) => s + x, 0) / b.length);
+  for (let i = 1; i < 4; i++) assert.ok(avg[i] > avg[i - 1] + 0.8, `band averages ${avg.map((a) => a.toFixed(2))}`);
+  // Fish wrap around past the sides.
+  const f = { x0: 10, dir: -1, v: 100, len: 50, h: 20, y: 500 };
+  assert.equal(S.fishX(f, 0), 10 - S.MARGIN);
+  assert.equal(S.fishX(f, 1), S.W, 'swam out on the left, back in from the right');
+});
+
+test('a hook lines up, sinks, bites the first fish it touches and reels up with it', () => {
+  const fish = [{ id: 0, tier: 3, y: 600, x0: 300 + S.MARGIN, dir: 1, v: 0, len: 56, h: 26 }]; // a still fish at x = 300
+  const k = { ...S.newHook('a', 100), steer: 1 };
+  const taken = new Set();
+  let t = 0;
+  // Steer right while lining up: the hook moves but stays at the surface.
+  while (t < S.CAST_S - 0.4) { S.step(fish, [k], taken, t, DT); t += DT; }
+  assert.equal(k.state, 'wait');
+  assert.equal(k.y, 0);
+  assert.ok(k.x > 100);
+  k.x = 300;
+  k.steer = 0;
+  let bite = null;
+  while (!bite && t < 20) { const got = S.step(fish, [k], taken, t, DT); t += DT; if (got.length) bite = got[0]; }
+  assert.ok(bite, 'it bit');
+  assert.equal(bite.fid, 0);
+  assert.equal(k.state, 'reel');
+  assert.ok(k.y < 600 - 13 - S.HOOK_R + 2 && k.y > 600 - 13 - S.HOOK_R - 40, `bit at the top of the fish, now heading up (${k.y})`);
+  assert.equal(k.castX, 300, 'the boat stays where the hook dropped');
+  while (k.state !== 'up') { S.step(fish, [k], taken, t, DT); t += DT; }
+  assert.equal(k.y, 0);
+  assert.deepEqual(k.catches, [0]);
+});
+
+test('on the way up, every fish the hook touches comes too; fish already taken are gone for everyone', () => {
+  const still = (id, tier, x, y) => ({ id, tier, y, x0: x + S.MARGIN, dir: 1, v: 0, len: S.TIERS[tier].len, h: S.TIERS[tier].len * 0.46 });
+  const fish = [still(0, 4, 400, 900), still(1, 1, 200, 500), still(2, 2, 200, 300)];
+  const a = { ...S.newHook('a', 400), steer: 0 };
+  const b = { ...S.newHook('b', 200), steer: 0 };
+  const taken = new Set();
+  let t = 0;
+  const log = [];
+  while ((a.state !== 'up' || b.state !== 'up') && t < 30) {
+    log.push(...S.step(fish, [a, b], taken, t, DT));
+    t += DT;
+    // Once A has its bite, swing it under B's column on the way up.
+    if (a.state === 'reel') a.x = 200;
+  }
+  // B bites fish 2 first (shallowest in its column); A bites fish 0 deep, then collects fish 1 coming up.
+  assert.deepEqual(b.catches, [2]);
+  assert.deepEqual(a.catches, [0, 1]);
+  assert.deepEqual(log.map((c) => c.fid), [2, 0, 1]);
+  assert.equal(S.pointsFor(fish, a.catches), S.TIERS[4].points + S.TIERS[1].points);
+});
+
+test('a hook that touches the sea floor comes back up empty', () => {
+  const k = { ...S.newHook('a', 360), steer: 0 };
+  const taken = new Set();
+  let t = 0;
+  while (k.state !== 'up' && t < 60) { S.step([], [k], taken, t, DT); t += DT; }
+  assert.equal(k.bottomed, true);
+  assert.deepEqual(k.catches, []);
+  assert.ok(t < S.CAST_S + S.DEPTH / S.SINK_V + S.DEPTH / S.REEL_V + 1);
+});
+
+test('steering: held buttons move the hook, never out of the sea', () => {
+  const { room, players: [ann] } = makeRoom(['ANN']);
+  assert.ok(room.start());
+  assert.equal(room.phase, 'cast');
+  assert.equal(room.handleAction('player:steer', ann, { dir: -1 }), true);
+  assert.equal(room.handleAction('player:steer', ann, { dir: 7 }), false);
+  for (let i = 0; i < 40; i++) room.step(DT);
+  assert.equal(room.hooks.get(ann.id).x, S.HOOK_EDGE);
+  room.handleAction('player:steer', ann, { dir: 0 });
+  room.step(DT);
+  assert.equal(room.hooks.get(ann.id).x, S.HOOK_EDGE);
+});
+
+test('a room plays its rounds: cast → fishing → results → … → end, with points for the catches', async () => {
+  const { room, players: [ann, bob], sent } = makeRoom();
+  assert.equal(room.updateSettings({ rounds: 2 }), false, 'only 1, 3 or 5');
+  assert.ok(room.updateSettings({ rounds: 3 }));
+  assert.ok(room.start());
+  assert.equal(room.round, 1);
+  assert.equal(room.phase, 'cast');
+  const hooks = room.hooks;
+  assert.equal(hooks.size, 2);
+  assert.ok([...hooks.values()].every((k) => k.state === 'wait' && k.y === 0));
+
+  // A sea with just one Godlike fish, sitting right under ANN's hook, so the round has a known catch.
+  const fid = 0;
+  room.fish = [{ id: fid, tier: 7, y: 400, x0: hooks.get(ann.id).x + S.MARGIN, dir: 1, v: 0, len: 26, h: 12 }];
+
+  while (room.phase === 'cast') room.step(DT);
+  assert.equal(room.phase, 'fishing');
+  let guard = 0;
+  while (room.phase === 'fishing' && guard++ < 2000) room.step(DT);
+  assert.equal(room.phase, 'results');
+  assert.ok(room.caught.some((c) => c.fid === fid && c.by === ann.id), 'ANN caught the Godlike fish');
+  const annRound = room.lastRound.find((r) => r.id === ann.id);
+  assert.ok(annRound.fish.includes(7));
+  assert.ok(room.totals.get(ann.id).points >= 125);
+  assert.equal(room.totals.get(ann.id).best, 7);
+  assert.ok(sent.some((m) => m.event === 'tick'), 'hooks went out as ticks');
+
+  // The views: everyone sees the scores; ticks carry the hooks.
+  const v = room.playerView(bob);
+  assert.equal(v.phase, 'results');
+  assert.equal(v.players.find((p) => p.id === ann.id).points, room.totals.get(ann.id).points);
+  assert.equal(v.tick.hooks.length, 2);
+
+  await new Promise((r) => setTimeout(r, 120)); // results → round 2 (timers are scaled down)
+  assert.equal(room.round, 2);
+  assert.equal(room.phase, 'cast');
+  assert.equal(room.caught.length, 0, 'a fresh sea');
+  for (const round of [2, 3]) {
+    assert.equal(room.round, round);
+    guard = 0;
+    while (room.phase !== 'results' && guard++ < 3000) room.step(DT);
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  assert.equal(room.phase, 'end');
+  const best = Math.max(...[...room.totals.values()].map((t) => t.points));
+  const winners = [ann, bob].filter((p) => room.totals.get(p.id).points === best);
+  for (const p of winners) assert.equal(p.score, 1);
+
+  assert.ok(room.backToLobby());
+  assert.equal(room.phase, 'lobby');
+  assert.equal(room.round, 0);
+});
+
+test('nobody fishes forever: a round ends at the time limit', () => {
+  const { room } = makeRoom(['ANN']);
+  room.start();
+  room.fish = [];
+  const k = [...room.hooks.values()][0];
+  // Keep the hook from ever reaching the bottom.
+  let guard = 0;
+  while (room.phase !== 'results' && guard++ < 5000) { k.y = Math.min(k.y, 100); room.step(DT); }
+  assert.equal(room.phase, 'results');
+  assert.ok(room.t >= S.CAST_S + S.ROUND_MAX_S - DT);
+  room.destroy();
+});
+
+test('sockets: join, start, steer and receive ticks', async () => {
+  const { server, rooms } = createServer();
+  await new Promise((r) => server.listen(0, r));
+  const url = `http://localhost:${server.address().port}`;
+  const host = connect(url, { transports: ['websocket'] });
+  const phone = connect(url, { transports: ['websocket'] });
+  const call = (sock, ev, payload) => new Promise((r) => sock.emit(ev, payload, r));
+  try {
+    const created = await call(host, 'host:create', { game: 'fishing' });
+    assert.ok(created.ok);
+    const joined = await call(phone, 'player:join', { code: created.code, name: 'ann', game: 'fishing' });
+    assert.ok(joined.ok);
+    const ticks = [];
+    phone.on('tick', (m) => ticks.push(m));
+    const started = await call(phone, 'game:start');
+    assert.ok(started.ok, 'the VIP can start');
+    const room = rooms.get(created.code);
+    assert.equal(room.phase, 'cast');
+    assert.deepEqual(await call(phone, 'player:steer', { dir: 1 }), { ok: true });
+    await new Promise((r) => setTimeout(r, 300));
+    assert.ok(ticks.length >= 3, `got ${ticks.length} ticks`);
+    const last = ticks.at(-1);
+    assert.equal(last.round, 1);
+    const [, x0] = ticks[0].hooks[0];
+    const [, x1] = last.hooks[0];
+    assert.ok(x1 > x0, 'the hook moved right');
+  } finally {
+    host.close();
+    phone.close();
+    for (const room of rooms.values()) room.destroy();
+    server.close();
+  }
+});

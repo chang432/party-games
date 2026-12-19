@@ -10,6 +10,8 @@ Phone-controlled party games for up to 12 players. One screen (TV or laptop) hos
 - **First and Last**: everyone fills in a "first person to ___ gets to give out a drink" and a "last person to ___ has to take a drink", then they go round one phone at a time.
 - **Capture The Flag**: Red vs Blue, top down. Draw your path on your phone, everyone moves at once, and whoever brings the other team's flag home wins.
 - **Ping Pong**: 1 v 1 table tennis, live. Swing your phone like a paddle when the ball reaches you. Alone? Play the CPU.
+- **Skee-Ball**: one 3D arcade lane on the TV and everyone rolling at once. Swing your phone underhand like a bowling ball. 9 balls each, most points wins.
+- **Fishing**: everyone drops a hook into the same sea at once and steers it down with ◀ ▶. The first fish you touch bites and you reel up, keeping anything else you hit on the way. Smaller and deeper fish are rarer, from Basic to Godlike.
 - **Bow Fight**: Red vs Blue archers with a mountain in between. Each turn, walk or line up a shot on your phone (your team sees your arc), then every move and arrow happens at once. Last team standing wins.
 
 ## Sketchy
@@ -183,8 +185,10 @@ server/games/firstlast/      First and Last rules (lobby → writing → reading
 server/games/ctf/            Capture The Flag rules (lobby → planning ⇄ playing → … → end); the simulation is in public/ctf/field.js
 server/games/flipcup/        Flip Cup rules (lobby → [picking] → countdown → playing → end); the physics is in public/flipcup/physics.js
 server/games/pingpong/       Ping Pong rules (lobby → playing (serve → flight → … → point) → end), hit timing and the CPU
+server/games/skeeball/       Skee-Ball rules (lobby → countdown → playing → end); the physics is in public/skeeball/physics.js
+server/games/fishing/        Fishing rules (lobby → cast → fishing → results → … → end) and the live 20 Hz loop; the sea is in public/fishing/sea.js
 public/index.html            Games menu (games are listed in public/js/menu.js)
-public/sketchy/, soccer/, pong/, wheel/, firstlast/, ctf/, flipcup/, pingpong/
+public/sketchy/, soccer/, pong/, wheel/, firstlast/, ctf/, flipcup/, pingpong/, skeeball/, fishing/
                              Each game's landing page, host screen and phone controller (plain JS, no build step);
                              sketchy/canvas.js renders strokes and captures touch drawing;
                              soccer/pitch.js draws the pitch (landscape on TV, rotated on phones) and plays replays;
@@ -193,7 +197,10 @@ public/sketchy/, soccer/, pong/, wheel/, firstlast/, ctf/, flipcup/, pingpong/
                              ctf/field.js (field + rules, also used by the server), ctf/draw.js (canvas + turn playback),
                              ctf/planner.js (phone scroller, path/arm drawing) and ctf/solo.js (one-phone practice);
                              flipcup/physics.js (flick simulation, also used by the server), flipcup/scene.js (table + cup) and flipcup/motion.js (motion flips);
-                             pingpong/table.js (table, ball flight + sounds, TV and phone views) and pingpong/swing.js (motion swings)
+                             pingpong/table.js (table, ball flight + sounds, TV and phone views) and pingpong/swing.js (motion swings);
+                             skeeball/physics.js (lane, board and throw paths, also used by the server), skeeball/scene.js (the TV's 3D view)
+                             and skeeball/throw.js (motion throws);
+                             fishing/sea.js (fish, rarities and hook rules, also used by the server) and fishing/draw.js (the sea, TV and phone)
 public/css, js/              Styles and DOM helpers shared by every game
 test/                        Unit + end-to-end tests that play full games with simulated players
 
@@ -232,3 +239,27 @@ The terrain, the rules and the turn simulation live in `public/bowfight/world.js
 4. **Motion needs HTTPS.** On iPhone, tap **📱 Turn on motion swings** once. Android needs no tap. Without motion (plain `http://`, or a computer), tap the big **🏓 SWING** button or press the space bar.
 
 The server decides every hit: a swing counts when it reaches the server inside the window around the ball's arrival (380 ms early to 260 ms late). The swing detector is in `public/pingpong/swing.js`: `IDEAL_PEAK` sets what counts as a 100% swing, and `START` how hard a movement has to be to count as a swing at all.
+
+## Skee-Ball
+
+1. Open **Skee-Ball** from the menu (or `/skeeball/host`). 1–12 players. Everyone plays at once, on one lane.
+2. **The TV** shows a skee-ball machine in 3D, as if you're standing at the foul line: the wooden lane, the ramp, and the target board with rings for **10** (the gutter along the bottom), **20, 30, 40, 50** (the centre), plus two **100** pockets in the top corners. Every ball rolls in its player's colour, and a "+40 NAME" pops up beside the board when it drops. The scoreboard beside it shows totals and balls left.
+3. **On your phone**, set your **aim** with the slider (a little lane: drag the ball left or right; it remembers your aim). Then **throw**: hold the phone flat in your palm, screen up, and swing your arm back and then forward, underhand, like bowling (keep hold of the phone!). The faster the swing, the harder the roll. Without motion (plain `http://` or a computer), **swipe up** on the pad instead.
+   - **Power** decides how far up the board it lands. 100% is a 50; a bit soft or hard is a 40 or 30. Much too soft drops into the 10s. Too hard hits the net and drops into the 10s too.
+   - **The 100s** need a hard throw (about 156–160%) aimed far to one side.
+   - Your phone shows the power of each throw, and its score once the ball drops on the TV.
+4. **9 balls each**, one at a time (about a second between throws), within a **2-minute** shot clock. When everyone's out of balls (or time's up and the last balls have dropped), the highest total wins.
+5. **Motion needs HTTPS.** On iPhone, tap **📱 Turn on motion throws** once. Android needs no tap.
+
+The lane, the board and every throw's path are in `public/skeeball/physics.js`. The server scores each throw with it, and the TV animates the same path, so they always agree. The throw detector is `public/skeeball/throw.js`: `IDEAL_PEAK` sets what counts as a 100% throw, and `START` how hard a swing has to be to count.
+
+## Fishing
+
+1. Open **Fishing** from the menu (or `/fishing/host`). 1–12 players, everyone at once. Pick **1, 3 or 5 rounds** in the lobby (default 3).
+2. **Each round** starts with a 4-second countdown. Every hook sits at the surface and you can slide yours left or right to choose where to drop. Then all hooks drop together and sink on their own.
+3. **On your phone**, hold **◀** or **▶** to steer your hook (arrow keys work on a computer). Your view follows your own hook. The TV shows the whole sea, following the hooks still in the water, with live scores and a rarity key.
+4. **The first fish your hook touches bites**, and your line reels straight up, fast. You can still steer on the way up, and every fish the hook touches comes too. A hook that reaches the sea floor comes back up empty (but it can still catch things on the way up). A fish someone catches is gone for everyone.
+5. **Rarity**: Basic 1 point, Common 2, Uncommon 4, Rare 8, Super Rare 15, Epic 30, Legendary 60, Godlike 125. Rarer fish are smaller and faster, and they only live deeper down (Godlike only in the bottom fifth of the sea). The shallows are full of Basic and Common fish, so the skill is steering around them on the way down. Each sea has about one Godlike fish on average.
+6. After every round the TV shows everyone's catch. After the last round, most points wins, with each player's best catch and their collection by rarity.
+
+Every round's fish come from one seed, and where each fish is depends only on the seed and the time. The server runs the hooks 20 times a second and sends just their positions; the TV and phones draw the fish themselves, a tenth of a second behind, so what you see bite is what really bit. To tune the game, edit `public/fishing/sea.js`: sea size, `SINK_V`, `REEL_V` and `STEER_V` speeds, and `TIERS` (points, size, speed, how deep each rarity starts, and `odds`).

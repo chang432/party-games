@@ -81,6 +81,24 @@
       length: '3–8 min',
       color: '#4cc9f0',
       emoji: '🏓'
+    },
+    {
+      slug: 'skeeball',
+      name: 'Skee-Ball',
+      tagline: 'One arcade lane on the TV and everyone rolling at once. Swing your phone underhand like a bowling ball. 9 balls each: land the 50s, chase the 100s.',
+      players: '1–12 players',
+      length: '2–4 min',
+      color: '#ffd23f',
+      emoji: '🎳'
+    },
+    {
+      slug: 'fishing',
+      name: 'Fishing',
+      tagline: 'Everyone drops a hook into the same sea at once and steers it down. Dodge the small fry and go deep: the smaller the fish and the deeper it swims, the rarer it is, all the way to Godlike.',
+      players: '1–12 players',
+      length: '3–6 min',
+      color: '#36c2ee',
+      emoji: '🎣'
     }
   ];
 

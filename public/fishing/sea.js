@@ -1,0 +1,155 @@
+/* Fishing — the shared rules: the sea, its fish, and how hooks sink, steer and reel.
+   Used by the server (require) to run each round, and by the TV and phones (window.FishSea)
+   to draw it. A round's fish all come from one seed, and where a fish is depends only on the
+   seed and the time, so the server only has to send the hooks and what they caught. */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.FishSea = factory();
+})(typeof self !== 'undefined' ? self : this, () => {
+  // Sea units: the sea is W wide and DEPTH deep, the surface is y = 0 and y grows downward.
+  // 10 units = 1 metre on the depth readouts.
+  const W = 720;
+  const DEPTH = 2400;
+  const MARGIN = 90; // fish swim this far past each side before wrapping around
+  const SPAN = W + MARGIN * 2;
+  const FIRST_FISH = 170; // the top of the water is clear
+  const LAST_FISH = DEPTH - 70;
+
+  const CAST_S = 4; // everyone lines up their drop at the surface, then all hooks fall at once
+  const SINK_V = 120; // units/s down
+  const REEL_V = 500; // units/s up, once something bites (or the hook touches the bottom)
+  const STEER_V = 250; // units/s sideways, while a button is held
+  const HOOK_R = 8;
+  const HOOK_EDGE = 14; // hooks stay this far inside the sea
+  const ROUND_MAX_S = 40; // a safety net: no round's fishing lasts longer than this
+  const SUBSTEP = 1 / 80; // collision checks per second of sea time
+
+  // Rarer fish are smaller, faster, worth more and live deeper. `from` is the shallowest depth
+  // (as a fraction of the sea) where each kind can turn up; `odds` makes the top kinds scarcer still.
+  const TIERS = [
+    { key: 'basic', name: 'Basic', color: '#a9b8c9', points: 1, len: 88, speed: 45, from: 0 },
+    { key: 'common', name: 'Common', color: '#7bd389', points: 2, len: 76, speed: 58, from: 0 },
+    { key: 'uncommon', name: 'Uncommon', color: '#4cc9f0', points: 4, len: 66, speed: 72, from: 0.1 },
+    { key: 'rare', name: 'Rare', color: '#5b7cff', points: 8, len: 56, speed: 90, from: 0.22 },
+    { key: 'superrare', name: 'Super Rare', color: '#b388ff', points: 15, len: 47, speed: 110, from: 0.36 },
+    { key: 'epic', name: 'Epic', color: '#ff5dd8', points: 30, len: 39, speed: 135, from: 0.5, odds: 0.85 },
+    { key: 'legendary', name: 'Legendary', color: '#ffb627', points: 60, len: 32, speed: 165, from: 0.64, odds: 0.55 },
+    { key: 'godlike', name: 'Godlike', color: '#ffffff', points: 125, len: 26, speed: 200, from: 0.78, odds: 0.22 }
+  ];
+  const fishH = (tier) => TIERS[tier].len * 0.46;
+
+  function mulberry32(a) {
+    return () => {
+      a |= 0; a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  /** How likely each kind of fish is at depth fraction d (0 = surface, 1 = sea floor). */
+  function tierWeights(d) {
+    const centre = d * 7.3; // the "typical" fish gets one kind rarer every ~14% of depth
+    return TIERS.map((t, k) => (d < t.from ? 0 : Math.exp(-((k - centre) ** 2) / 2.4) * 0.68 ** k * (t.odds ?? 1)));
+  }
+
+  /** Every fish in a round's sea: { id, tier, y, x0, dir, v, len, h }. Same seed, same fish. */
+  function makeFish(seed) {
+    const rnd = mulberry32(seed >>> 0);
+    const fish = [];
+    // One fish per "lane", with lanes a little further apart near the top so it's not a wall.
+    let y = FIRST_FISH + rnd() * 20;
+    while (y < LAST_FISH) {
+      const d = y / DEPTH;
+      const w = tierWeights(d);
+      const total = w.reduce((a, b) => a + b, 0);
+      let r = rnd() * total;
+      let tier = 0;
+      while (tier < TIERS.length - 1 && r >= w[tier]) { r -= w[tier]; tier += 1; }
+      const t = TIERS[tier];
+      fish.push({
+        id: fish.length,
+        tier,
+        y: Math.round(y),
+        x0: rnd() * SPAN,
+        dir: rnd() < 0.5 ? -1 : 1,
+        v: t.speed * (0.8 + rnd() * 0.45),
+        len: t.len,
+        h: fishH(tier)
+      });
+      y += 24 + rnd() * 16 + (1 - d) * 6;
+    }
+    return fish;
+  }
+
+  /** A fish's centre x at sea time t (it wraps around past the edges). */
+  function fishX(f, t) {
+    const s = (((f.x0 + f.dir * f.v * t) % SPAN) + SPAN) % SPAN;
+    return s - MARGIN;
+  }
+
+  function touches(f, t, x, y) {
+    const dy = (y - f.y) / (f.h / 2 + HOOK_R);
+    if (dy > 1 || dy < -1) return false;
+    const dx = (x - fishX(f, t)) / (f.len / 2 + HOOK_R);
+    return dx * dx + dy * dy <= 1;
+  }
+
+  const clampX = (x) => Math.max(HOOK_EDGE, Math.min(W - HOOK_EDGE, x));
+
+  /** Where the hooks start each round: spread across the surface. */
+  function startX(i, n) {
+    return Math.round(clampX(W * (i + 1) / (n + 1)));
+  }
+
+  function newHook(id, x) {
+    return { id, x, y: 0, state: 'wait', castX: x, catches: [], bottomed: false };
+  }
+
+  /**
+   * Moves the sea on from t to t + dt. Hooks: [{ id, x, y, state, castX, catches, steer }].
+   * `taken` is the Set of fish ids already caught this round. Returns the new catches:
+   * [{ fid, by, t, x, y }], in the order they happened.
+   * States: wait (lining up at the surface) → sink → reel (something bit, or the bottom) → up.
+   */
+  function step(fish, hooks, taken, t, dt) {
+    const out = [];
+    const n = Math.max(1, Math.ceil(dt / SUBSTEP - 1e-9));
+    const h = dt / n;
+    for (let i = 1; i <= n; i++) {
+      const now = t + h * i;
+      for (const k of hooks) {
+        if (k.state === 'up') continue;
+        k.x = clampX(k.x + (k.steer || 0) * STEER_V * h);
+        if (k.state === 'wait') {
+          if (now < CAST_S) { k.castX = k.x; continue; }
+          k.state = 'sink';
+          k.castX = k.x;
+        }
+        if (k.state === 'sink') {
+          k.y += SINK_V * h;
+          if (k.y >= DEPTH - HOOK_R) { k.y = DEPTH - HOOK_R; k.state = 'reel'; k.bottomed = true; }
+        } else if (k.state === 'reel') {
+          k.y -= REEL_V * h;
+          if (k.y <= 0) { k.y = 0; k.state = 'up'; continue; }
+        }
+        for (const f of fish) {
+          if (taken.has(f.id) || Math.abs(f.y - k.y) > 40 || !touches(f, now, k.x, k.y)) continue;
+          taken.add(f.id);
+          k.catches.push(f.id);
+          out.push({ fid: f.id, by: k.id, t: now, x: fishX(f, now), y: f.y });
+          if (k.state === 'sink') k.state = 'reel'; // a bite: reel up, and keep anything else we hit
+        }
+      }
+    }
+    return out;
+  }
+
+  const pointsFor = (fish, ids) => ids.reduce((sum, id) => sum + TIERS[fish[id].tier].points, 0);
+
+  return {
+    W, DEPTH, MARGIN, SPAN, FIRST_FISH, LAST_FISH, CAST_S, SINK_V, REEL_V, STEER_V, HOOK_R, HOOK_EDGE,
+    ROUND_MAX_S, SUBSTEP, TIERS,
+    mulberry32, tierWeights, makeFish, fishX, touches, clampX, startX, newHook, step, pointsFor
+  };
+});

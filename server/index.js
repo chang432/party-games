@@ -19,7 +19,9 @@ const GAMES = {
   ctf: require('./games/ctf/game').Room,
   flipcup: require('./games/flipcup/game').Room,
   bowfight: require('./games/bowfight/game').Room,
-  pingpong: require('./games/pingpong/game').Room
+  pingpong: require('./games/pingpong/game').Room,
+  skeeball: require('./games/skeeball/game').Room,
+  fishing: require('./games/fishing/game').Room
 };
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');

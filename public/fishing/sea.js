@@ -9,7 +9,7 @@
   // Sea units: the sea is W wide and DEPTH deep, the surface is y = 0 and y grows downward.
   // 10 units = 1 metre on the depth readouts.
   const W = 720;
-  const DEPTH = 2400;
+  const DEPTH = 3600; // 360 m. Every rarity zone and hazard depth is a fraction of this, so they all stretch with it
   const MARGIN = 90; // fish swim this far past each side before wrapping around
   const SPAN = W + MARGIN * 2;
   const FIRST_FISH = 170; // the top of the water is clear
@@ -21,7 +21,7 @@
   const STEER_V = 250; // units/s sideways, while a button is held
   const HOOK_R = 8;
   const HOOK_EDGE = 14; // hooks stay this far inside the sea
-  const ROUND_MAX_S = 40; // a safety net: no round's fishing lasts longer than this
+  const ROUND_MAX_S = 55; // a safety net (a full dive to the floor and back is ~37 s): no round's fishing lasts longer than this
   const SUBSTEP = 1 / 80; // collision checks per second of sea time
   const STING_S = 1; // a jellyfish sting freezes the hook this long
 
@@ -29,8 +29,8 @@
   // on it are gone. A jellyfish stings: the hook freezes (no sinking, reeling or steering) for
   // STING_S, and each jellyfish only stings a given hook once.
   const CRITTERS = {
-    shark: { len: 150, h: 54, speed: [70, 125], first: 520, gap: [420, 560] },
-    jelly: { len: 30, h: 36, speed: [12, 30], first: 260, gap: [150, 230], bob: 12 }
+    shark: { len: 110, h: 40, speed: [90, 150], first: 0.22, gap: [420, 560] }, // first: the shallowest, as a fraction of DEPTH
+    jelly: { len: 30, h: 36, speed: [12, 30], first: 0.11, gap: [150, 230], bob: 12 }
   };
 
   // Rarer fish are smaller, faster, worth more and live deeper. `from` is the shallowest depth
@@ -43,10 +43,13 @@
     { key: 'uncommon', name: 'Uncommon', color: '#4cc9f0', points: 4, len: 66, speed: 115, from: 0.1 },
     { key: 'rare', name: 'Rare', color: '#5b7cff', points: 8, len: 56, speed: 144, from: 0.22 },
     { key: 'superrare', name: 'Super Rare', color: '#b388ff', points: 15, len: 47, speed: 176, from: 0.36 },
-    { key: 'epic', name: 'Epic', color: '#ff5dd8', points: 30, len: 39, speed: 216, from: 0.5, odds: 0.85 },
-    { key: 'legendary', name: 'Legendary', color: '#ffb627', points: 60, len: 32, speed: 264, from: 0.64, odds: 0.55 },
-    { key: 'godlike', name: 'Godlike', color: '#ffffff', points: 125, len: 26, speed: 320, from: 0.78, odds: 0.22 }
+    { key: 'epic', name: 'Epic', color: '#ff5dd8', points: 30, len: 39, speed: 216, from: 0.5, odds: 0.85, erratic: 0.5 },
+    { key: 'legendary', name: 'Legendary', color: '#ffb627', points: 60, len: 32, speed: 264, from: 0.64, odds: 0.55, erratic: 0.7 },
+    { key: 'godlike', name: 'Godlike', color: '#ffffff', points: 125, len: 26, speed: 320, from: 0.78, odds: 0.22, erratic: 0.9 }
   ];
+  // `erratic` is the chance a fish of that kind doesn't swim straight: it surges, stalls, doubles
+  // back and weaves up and down (see wiggle below). Kinds without it always swim straight.
+  const WIGGLE_Y = 30; // the most an erratic fish strays up or down from its lane
   const GOD = TIERS.length - 1; // the rarest kind (Godlike)
   const fishH = (tier) => TIERS[tier].len * 0.46;
 
@@ -69,9 +72,10 @@
     });
   }
 
-  /** Every fish in a round's sea: { id, tier, y, x0, dir, v, len, h }. Same seed, same fish. */
+  /** Every fish in a round's sea: { id, tier, y, x0, dir, v, len, h, wx?, wy? }. Same seed, same fish. */
   function makeFish(seed) {
     const rnd = mulberry32(seed >>> 0);
+    const wob = mulberry32(((seed >>> 0) ^ 0x51ed27a3) >>> 0); // its own stream: the layout doesn't change
     const fish = [];
     // One fish per "lane", with lanes a little further apart near the top so it's not a wall.
     let y = FIRST_FISH + rnd() * 20;
@@ -93,15 +97,43 @@
         len: t.len,
         h: fishH(tier)
       });
+      if (t.erratic && wob() < t.erratic) wiggle(fish[fish.length - 1], wob);
       y += 24 + rnd() * 16 + (1 - d) * 6;
     }
     return fish;
   }
 
+  /**
+   * Makes fish f swim erratically: on top of its steady swim it gets a few sine waves
+   * ([amplitude, frequency, phase]) sideways and up and down. The big slow sideways wave is
+   * strong enough to stall it or turn it right round for a moment; the quick small one makes it
+   * jerky. It's all a function of time, so every screen still agrees on where it is.
+   */
+  function wiggle(f, rnd) {
+    const between = (a, b) => a + rnd() * (b - a);
+    const turn = between(1.3, 1.8); // > 1: at the peak of the slow wave it swims backwards
+    const w1 = between(1.8, 3);
+    const w2 = between(4.5, 7.5);
+    // The jitter's speed stays under the backwards speed, so every slow swing really turns it round.
+    const jitter = between(0.4, 0.8) * f.v * (turn - 1);
+    f.wx = [[(f.v * turn) / w1, w1, rnd() * 6.283], [jitter / w2, w2, rnd() * 6.283]];
+    const a1 = between(10, 18);
+    f.wy = [[a1, between(1, 2.2), rnd() * 6.283], [between(4, WIGGLE_Y - 18), between(4, 6.5), rnd() * 6.283]];
+  }
+
+  const waves = (ws, t) => (ws ? ws.reduce((sum, [a, w, p]) => sum + a * Math.sin(w * t + p), 0) : 0);
+
   /** A fish's centre x at sea time t (it wraps around past the edges). */
   function fishX(f, t) {
-    const s = (((f.x0 + f.dir * f.v * t) % SPAN) + SPAN) % SPAN;
+    const s = (((f.x0 + f.dir * f.v * t + waves(f.wx, t)) % SPAN) + SPAN) % SPAN;
     return s - MARGIN;
+  }
+
+  /** Which way a fish is heading at sea time t: 1 (right) or -1 (left). */
+  function fishDir(f, t) {
+    if (!f.wx) return f.dir;
+    const vx = f.dir * f.v + f.wx.reduce((sum, [a, w, p]) => sum + a * w * Math.cos(w * t + p), 0);
+    return vx < 0 ? -1 : 1;
   }
 
   /** Every shark and jellyfish in a round's sea: { id, kind, y, x0, dir, v, len, h, bob, ph }.
@@ -111,7 +143,7 @@
     const out = [];
     for (const kind of Object.keys(CRITTERS)) {
       const c = CRITTERS[kind];
-      let y = c.first + rnd() * c.gap[0] * 0.5;
+      let y = c.first * DEPTH + rnd() * c.gap[0] * 0.5;
       while (y < LAST_FISH - 60) {
         out.push({
           id: out.length,
@@ -132,7 +164,7 @@
   }
 
   /** Where a fish or critter's centre is up and down at sea time t (jellyfish bob). */
-  const yAt = (f, t) => (f.bob ? f.y + Math.sin(t * 1.6 + f.ph) * f.bob : f.y);
+  const yAt = (f, t) => (f.bob ? f.y + Math.sin(t * 1.6 + f.ph) * f.bob : f.y + waves(f.wy, t));
 
   /** A finished hook: back at the surface, or its line snapped. */
   const done = (k) => k.state === 'up' || k.state === 'snap';
@@ -200,10 +232,10 @@
           break;
         }
         for (const f of fish) {
-          if (taken.has(f.id) || Math.abs(f.y - k.y) > 40 || !touches(f, now, k.x, k.y)) continue;
+          if (taken.has(f.id) || Math.abs(f.y - k.y) > 40 + WIGGLE_Y || !touches(f, now, k.x, k.y)) continue;
           taken.add(f.id);
           k.catches.push(f.id);
-          out.push({ fid: f.id, by: k.id, t: now, x: fishX(f, now), y: f.y });
+          out.push({ fid: f.id, by: k.id, t: now, x: fishX(f, now), y: yAt(f, now) });
           if (k.state === 'sink') k.state = 'reel'; // a bite: reel up, and keep anything else we hit
         }
       }
@@ -230,7 +262,7 @@
 
   return {
     W, DEPTH, MARGIN, SPAN, FIRST_FISH, LAST_FISH, CAST_S, SINK_V, REEL_V, STEER_V, HOOK_R, HOOK_EDGE,
-    ROUND_MAX_S, SUBSTEP, TIERS, GOD, STING_S, CRITTERS,
-    mulberry32, tierWeights, makeFish, makeCritters, fishX, yAt, done, stunned, touches, clampX, startX, newHook, step, pointsFor
+    ROUND_MAX_S, SUBSTEP, TIERS, GOD, STING_S, CRITTERS, WIGGLE_Y,
+    mulberry32, tierWeights, makeFish, makeCritters, fishX, fishDir, yAt, done, stunned, touches, clampX, startX, newHook, step, pointsFor
   };
 });

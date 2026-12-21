@@ -49,6 +49,39 @@ test('the sea: same seed, same fish; rarer fish are smaller, faster, worth more 
   assert.equal(S.fishX(f, 1), S.W, 'swam out on the left, back in from the right');
 });
 
+test('some Epic and rarer fish swim erratically: they double back and weave, and still get caught', () => {
+  let erratic = 0;
+  let straightRare = 0;
+  for (let seed = 1; seed <= 300; seed++) {
+    for (const f of S.makeFish(seed)) {
+      if (!S.TIERS[f.tier].erratic) { assert.equal(f.wx, undefined, 'only Epic and up'); continue; }
+      if (!f.wx) { straightRare++; continue; }
+      erratic++;
+      const dirs = new Set();
+      let ys = [Infinity, -Infinity];
+      for (let t = 0; t < 8; t += 0.05) {
+        dirs.add(S.fishDir(f, t));
+        const y = S.yAt(f, t);
+        ys = [Math.min(ys[0], y), Math.max(ys[1], y)];
+      }
+      assert.equal(dirs.size, 2, 'it turns round now and then');
+      assert.ok(ys[1] - ys[0] > 8 && ys[1] - ys[0] <= 2 * S.WIGGLE_Y, `weaves (${ys})`);
+    }
+  }
+  assert.ok(erratic > 50 && straightRare > 10, `some erratic (${erratic}), some straight (${straightRare})`);
+  // A hook held on an erratic fish's wavy lane still catches it, where the fish really is.
+  const f = { ...S.makeFish(5).find((q) => q.wx), id: 0 };
+  const k = { ...S.newHook('a', 300), state: 'sink', steer: 0 };
+  let got = [];
+  for (let t = S.CAST_S; t < S.CAST_S + 10 && !got.length; t += S.SUBSTEP) {
+    k.y = S.yAt(f, t);
+    got = S.step([f], [k], new Set(), t, S.SUBSTEP);
+    k.state = 'sink';
+  }
+  assert.equal(got.length, 1, 'caught it');
+  assert.ok(Math.abs(got[0].x - k.x) < f.len / 2 + S.HOOK_R + 1);
+});
+
 test('a hook lines up, sinks, bites the first fish it touches and reels up with it', () => {
   const fish = [{ id: 0, tier: 3, y: 600, x0: 300 + S.MARGIN, dir: 1, v: 0, len: 56, h: 26 }]; // a still fish at x = 300
   const k = { ...S.newHook('a', 100), steer: 1 };

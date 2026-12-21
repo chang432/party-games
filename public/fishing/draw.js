@@ -231,7 +231,7 @@
 
     function bubbles(t) {
       ctx.fillStyle = 'rgba(255,255,255,0.18)';
-      for (let i = 0; i < 40; i++) {
+      for (let i = 0; i < S.DEPTH / 60; i++) {
         const r1 = Math.sin(i * 12.9898) * 43758.5453;
         const fx = r1 - Math.floor(r1);
         const r2 = Math.sin(i * 78.233) * 12345.678;
@@ -601,7 +601,7 @@
       const bottom = camY + ch / scale + 60;
       for (const f of fish) {
         if (gone.has(f.id) || f.y < top || f.y > bottom) continue;
-        drawFish(X(S.fishX(f, t)), Y(f.y), f, t, f.dir);
+        drawFish(X(S.fishX(f, t)), Y(S.yAt(f, t)), f, t, S.fishDir(f, t));
       }
       for (const c of critters) {
         const cy = S.yAt(c, t);

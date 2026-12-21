@@ -333,34 +333,42 @@
       ctx.save();
       ctx.translate(cx, cy);
       ctx.scale(c.dir, 1);
+      // The silhouette: tail, fins and body.
+      const tail = new Path2D();
+      tail.moveTo(-L * 0.36, 0);
+      tail.lineTo(-L * 0.52, -H * 0.62 + wag * H);
+      tail.lineTo(-L * 0.44, wag * H * 0.5);
+      tail.lineTo(-L * 0.5, H * 0.42 + wag * H);
+      tail.closePath();
+      const dorsal = new Path2D();
+      dorsal.moveTo(-L * 0.06, -H * 0.34);
+      dorsal.lineTo(-L * 0.14, -H * 0.95);
+      dorsal.lineTo(L * 0.1, -H * 0.36);
+      dorsal.closePath();
+      const pectoral = new Path2D();
+      pectoral.moveTo(L * 0.06, H * 0.2);
+      pectoral.lineTo(-L * 0.08, H * 0.72);
+      pectoral.lineTo(L * 0.16, H * 0.24);
+      pectoral.closePath();
+      const body = new Path2D(); // a long torpedo with a pointed snout
+      body.moveTo(L * 0.5, H * 0.02);
+      body.quadraticCurveTo(L * 0.34, -H * 0.5, -L * 0.04, -H * 0.4);
+      body.quadraticCurveTo(-L * 0.3, -H * 0.3, -L * 0.4, 0);
+      body.quadraticCurveTo(-L * 0.3, H * 0.3, -L * 0.04, H * 0.38);
+      body.quadraticCurveTo(L * 0.34, H * 0.44, L * 0.5, H * 0.02);
+      body.closePath();
+      const parts = [tail, dorsal, pectoral, body];
+      // A red danger outline: stroke every part wide first, then fill them all over it, so only
+      // the outer edge stays red (no red seams where fins meet the body).
+      ctx.strokeStyle = '#ff3b3b';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = Math.max(3, px(5));
+      ctx.shadowColor = 'rgba(255,40,40,0.7)';
+      ctx.shadowBlur = tv ? 8 : 5;
+      for (const part of parts) ctx.stroke(part);
+      ctx.shadowBlur = 0;
       ctx.fillStyle = '#5f7184';
-      // Tail.
-      ctx.beginPath();
-      ctx.moveTo(-L * 0.36, 0);
-      ctx.lineTo(-L * 0.52, -H * 0.62 + wag * H);
-      ctx.lineTo(-L * 0.44, wag * H * 0.5);
-      ctx.lineTo(-L * 0.5, H * 0.42 + wag * H);
-      ctx.closePath();
-      ctx.fill();
-      // Dorsal and pectoral fins.
-      ctx.beginPath();
-      ctx.moveTo(-L * 0.06, -H * 0.34);
-      ctx.lineTo(-L * 0.14, -H * 0.95);
-      ctx.lineTo(L * 0.1, -H * 0.36);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(L * 0.06, H * 0.2);
-      ctx.lineTo(-L * 0.08, H * 0.72);
-      ctx.lineTo(L * 0.16, H * 0.24);
-      ctx.fill();
-      // Body: a long torpedo with a pointed snout.
-      ctx.beginPath();
-      ctx.moveTo(L * 0.5, H * 0.02);
-      ctx.quadraticCurveTo(L * 0.34, -H * 0.5, -L * 0.04, -H * 0.4);
-      ctx.quadraticCurveTo(-L * 0.3, -H * 0.3, -L * 0.4, 0);
-      ctx.quadraticCurveTo(-L * 0.3, H * 0.3, -L * 0.04, H * 0.38);
-      ctx.quadraticCurveTo(L * 0.34, H * 0.44, L * 0.5, H * 0.02);
-      ctx.fill();
+      for (const part of parts) ctx.fill(part);
       // Pale belly.
       ctx.fillStyle = '#dfe7ee';
       ctx.beginPath();

@@ -201,7 +201,7 @@
     return screen(
       h('div', { class: 'big-emoji', text: '🎣' }),
       h('h2', { class: 'center', text: `You’re in, ${s.me.name}!` }),
-      h('p', { class: 'center muted', text: `${count} ${count === 1 ? 'player' : 'players'} so far. Everyone drops at once. Steer your hook with ◀ ▶, dodge the small fry and go deep for the rare ones. Sharks snap your line; jellyfish sting you still for a second; starfish give a one-hit shield; a treasure chest on the sea floor is worth +10.` }),
+      h('p', { class: 'center muted', text: `${count} ${count === 1 ? 'player' : 'players'} so far. Everyone drops at once. Steer your hook with ◀ ▶, dodge the small fry and go deep for the rare ones. Sharks snap your line; jellyfish sting you still for a second; starfish give a one-hit shield; a treasure chest on the sea floor is worth +${S.CHEST_POINTS}.` }),
       s.me.vip && h('div', { class: 'sk-rounds fi-phone-rounds' },
         h('span', { class: 'muted', text: 'Rounds:' }),
         s.roundOptions.map((n) => h('button', {

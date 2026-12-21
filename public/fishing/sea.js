@@ -24,7 +24,7 @@
   const ROUND_MAX_S = 55; // a safety net (a full dive to the floor and back is ~37 s): no round's fishing lasts longer than this
   const SUBSTEP = 1 / 80; // collision checks per second of sea time
   const STING_S = 1; // a jellyfish sting freezes the hook this long
-  const CHEST_POINTS = 10; // the treasure chest on the sea floor
+  const CHEST_POINTS = 35; // the treasure chest on the sea floor
   const SPARED_S = 1.5; // after a shield blocks a shark, that shark can't bite this hook again for this long
 
   // Things in the sea that aren't fish. A shark bites through the line: the hook and everything

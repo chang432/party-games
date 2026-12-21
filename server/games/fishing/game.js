@@ -4,7 +4,8 @@
 // all drop together and sink on their own. Players steer theirs left and right from their phone.
 // The first fish a hook touches bites, and the line reels straight back up, keeping anything
 // else it touches on the way. Smaller fish are rarer and worth more, and the deeper you go,
-// the rarer they get. Most points after the last round wins.
+// the rarer they get. Sharks bite through the line (the hook and its catch are lost), and
+// jellyfish sting the hook still for a second. Most points after the last round wins.
 //
 // lobby → cast (line up) → fishing → results → cast … → end
 // `cast` and `fishing` are one running sea: the server steps it TICK_MS at a time and sends the
@@ -20,6 +21,7 @@ const ROUND_OPTIONS = [1, 3, 5];
 const DEFAULT_ROUNDS = 3;
 const TICK_MS = 50;
 const RESULTS_MS = 6500;
+const round3 = (t) => Math.round(t * 1000) / 1000;
 
 class Room extends BaseRoom {
   static GAME = 'fishing';
@@ -39,9 +41,10 @@ class Room extends BaseRoom {
     this.round = 0;
     this.seed = null;
     this.fish = [];
+    this.critters = [];
     this.taken = new Set();
     this.hooks = new Map(); // playerId → hook (see sea.js)
-    this.caught = []; // this round: [{ fid, tier, by, t }]
+    this.caught = []; // this round: [{ fid, tier, by, t, lostT? }]
     this.t = 0; // sea time this round, in seconds
     this.totals = new Map(); // playerId → { points, fish, tiers: [n per tier], best }
     this.lastRound = null;
@@ -82,6 +85,7 @@ class Room extends BaseRoom {
     this.round += 1;
     this.seed = crypto.randomInt(1, 2 ** 31 - 1);
     this.fish = S.makeFish(this.seed);
+    this.critters = S.makeCritters(this.seed);
     this.taken = new Set();
     this.caught = [];
     this.t = 0;
@@ -119,22 +123,37 @@ class Room extends BaseRoom {
     if (this.phase !== 'cast' && this.phase !== 'fishing') return;
     const hooks = [...this.hooks.values()];
     for (const k of hooks) k.steer = this.players.get(k.id)?.steer || 0;
-    const caught = S.step(this.fish, hooks, this.taken, this.t, dt);
+    const events = [];
+    const caught = S.step(this.fish, hooks, this.taken, this.t, dt, this.critters, events);
     this.t += dt;
     for (const c of caught) {
       const tier = this.fish[c.fid].tier;
-      this.caught.push({ fid: c.fid, tier, by: c.by, t: Math.round(c.t * 1000) / 1000 });
+      this.caught.push({ fid: c.fid, tier, by: c.by, t: round3(c.t) });
       const tot = this.totalsFor(c.by);
       tot.points += S.TIERS[tier].points;
       tot.fish += 1;
       tot.tiers[tier] += 1;
       tot.best = Math.max(tot.best, tier);
     }
-    const allUp = hooks.every((k) => k.state === 'up');
+    for (const e of events) {
+      if (e.type !== 'snap') continue; // a sting only shows in the hook's tick
+      // A shark took the line: everything on it is gone, points and all.
+      const tot = this.totalsFor(e.by);
+      for (const fid of e.lost) {
+        const tier = this.fish[fid].tier;
+        tot.points -= S.TIERS[tier].points;
+        tot.fish -= 1;
+        tot.tiers[tier] -= 1;
+        const c = this.caught.find((q) => q.fid === fid);
+        if (c) c.lostT = round3(e.t);
+      }
+      tot.best = tot.tiers.reduce((b, n, i) => (n > 0 ? i : b), -1);
+    }
+    const allUp = hooks.every(S.done);
     if (this.phase === 'cast' && this.t >= S.CAST_S) {
       this.phase = 'fishing';
       this.broadcast();
-    } else if (caught.length) this.broadcast(); // catches change the scores; screens need them now
+    } else if (caught.length || events.length) this.broadcast(); // catches and snaps change the scores; screens need them now
     this.sendTick();
     if (this.phase === 'fishing' && (allUp || this.t >= S.CAST_S + S.ROUND_MAX_S)) this.endRound();
   }
@@ -143,7 +162,7 @@ class Room extends BaseRoom {
     return {
       round: this.round,
       t: Math.round(this.t * 1000) / 1000,
-      hooks: [...this.hooks.values()].map((k) => [k.id, Math.round(k.x * 10) / 10, Math.round(k.y * 10) / 10, k.state, Math.round(k.castX)])
+      hooks: [...this.hooks.values()].map((k) => [k.id, Math.round(k.x * 10) / 10, Math.round(k.y * 10) / 10, k.state, Math.round(k.castX), S.stunned(k, this.t) ? 1 : 0])
     };
   }
 
@@ -160,7 +179,8 @@ class Room extends BaseRoom {
       id: k.id,
       fish: k.catches.map((fid) => this.fish[fid].tier),
       points: S.pointsFor(this.fish, k.catches),
-      bottomed: k.bottomed
+      bottomed: k.bottomed,
+      snapped: k.snapped
     }));
     this.phase = 'results';
     const last = this.round >= this.settings.rounds;

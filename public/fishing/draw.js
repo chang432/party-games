@@ -19,13 +19,15 @@
     let seed = null;
     let round = null;
     let fish = [];
+    let critters = []; // sharks and jellyfish
     let bed = [];
     let players = new Map(); // id → { name, color }
     let meId = null;
     let caught = []; // [{ fid, tier, by, t }]
     let popped = new Set();
     let popups = [];
-    const buf = []; // ticks: { t, hooks: Map(id → [id, x, y, state, castX]) }
+    let flagged = new Map(); // hook id → { snap, stun } already announced with a pop-up
+    const buf = []; // ticks: { t, hooks: Map(id → [id, x, y, state, castX, stunned]) }
     let offset = null; // sea time = performance.now()/1000 + offset
     let camY = -SKY;
     let scale = 1;
@@ -47,10 +49,12 @@
       round = r;
       seed = sd;
       fish = sd ? S.makeFish(sd) : [];
+      critters = sd ? S.makeCritters(sd) : [];
       bed = makeBed(sd || 1);
       buf.length = 0;
       popped = new Set();
       popups = [];
+      flagged = new Map();
       caught = [];
     }
 
@@ -96,7 +100,8 @@
           x: ha[1] + (hb[1] - ha[1]) * k,
           y: ha[2] + (hb[2] - ha[2]) * k,
           state: k > 0.5 ? hb[3] : ha[3],
-          castX: ha[4] + (hb[4] - ha[4]) * k
+          castX: ha[4] + (hb[4] - ha[4]) * k,
+          stun: Boolean(k > 0.5 ? hb[5] : ha[5])
         });
       }
       return out;
@@ -312,6 +317,101 @@
       ctx.stroke();
     }
 
+    function drawShark(cx, cy, c, t) {
+      const L = px(c.len);
+      const H = px(c.h);
+      const wag = Math.sin(t * 5 + c.ph) * 0.12;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(c.dir, 1);
+      ctx.fillStyle = '#5f7184';
+      // Tail.
+      ctx.beginPath();
+      ctx.moveTo(-L * 0.36, 0);
+      ctx.lineTo(-L * 0.52, -H * 0.62 + wag * H);
+      ctx.lineTo(-L * 0.44, wag * H * 0.5);
+      ctx.lineTo(-L * 0.5, H * 0.42 + wag * H);
+      ctx.closePath();
+      ctx.fill();
+      // Dorsal and pectoral fins.
+      ctx.beginPath();
+      ctx.moveTo(-L * 0.06, -H * 0.34);
+      ctx.lineTo(-L * 0.14, -H * 0.95);
+      ctx.lineTo(L * 0.1, -H * 0.36);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(L * 0.06, H * 0.2);
+      ctx.lineTo(-L * 0.08, H * 0.72);
+      ctx.lineTo(L * 0.16, H * 0.24);
+      ctx.fill();
+      // Body: a long torpedo with a pointed snout.
+      ctx.beginPath();
+      ctx.moveTo(L * 0.5, H * 0.02);
+      ctx.quadraticCurveTo(L * 0.34, -H * 0.5, -L * 0.04, -H * 0.4);
+      ctx.quadraticCurveTo(-L * 0.3, -H * 0.3, -L * 0.4, 0);
+      ctx.quadraticCurveTo(-L * 0.3, H * 0.3, -L * 0.04, H * 0.38);
+      ctx.quadraticCurveTo(L * 0.34, H * 0.44, L * 0.5, H * 0.02);
+      ctx.fill();
+      // Pale belly.
+      ctx.fillStyle = '#dfe7ee';
+      ctx.beginPath();
+      ctx.moveTo(L * 0.46, H * 0.1);
+      ctx.quadraticCurveTo(L * 0.2, H * 0.42, -L * 0.3, H * 0.12);
+      ctx.quadraticCurveTo(L * 0.1, H * 0.2, L * 0.46, H * 0.1);
+      ctx.fill();
+      // Gills, eye and a toothy grin.
+      ctx.strokeStyle = 'rgba(20,30,45,0.55)';
+      ctx.lineWidth = Math.max(1, px(1.6));
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath();
+        ctx.moveTo(L * (0.2 - i * 0.04), -H * 0.18);
+        ctx.lineTo(L * (0.18 - i * 0.04), H * 0.12);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#0b1020';
+      ctx.beginPath(); ctx.arc(L * 0.36, -H * 0.12, Math.max(1.5, px(2.6)), 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = Math.max(1, px(1.4));
+      ctx.beginPath();
+      ctx.moveTo(L * 0.44, H * 0.1);
+      for (let i = 1; i <= 5; i++) ctx.lineTo(L * (0.44 - i * 0.03), H * (i % 2 ? 0.17 : 0.1));
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawJelly(cx, cy, c, t) {
+      const R = px(c.len / 2);
+      const H = px(c.h);
+      const squish = 1 + Math.sin(t * 3.2 + c.ph) * 0.1;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.shadowColor = '#ff8ee6';
+      ctx.shadowBlur = tv ? 12 : 8;
+      // Tentacles.
+      ctx.strokeStyle = 'rgba(255,170,235,0.75)';
+      ctx.lineWidth = Math.max(1, px(1.8));
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 4; i++) {
+        const bx = (-0.6 + i * 0.4) * R;
+        ctx.beginPath();
+        ctx.moveTo(bx, -H * 0.1);
+        for (let s = 1; s <= 5; s++) {
+          ctx.lineTo(bx + Math.sin(t * 4 + c.ph + i + s * 0.9) * px(3), -H * 0.1 + (H * 0.6 * s) / 5);
+        }
+        ctx.stroke();
+      }
+      // Bell.
+      ctx.fillStyle = 'rgba(255,120,220,0.62)';
+      ctx.beginPath();
+      ctx.ellipse(0, -H * 0.1, R * squish, H * 0.42 / squish, 0, Math.PI, 0);
+      ctx.quadraticCurveTo(0, H * 0.02, -R * squish, -H * 0.1);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = 'rgba(255,255,255,0.45)';
+      ctx.beginPath(); ctx.ellipse(-R * 0.3, -H * 0.3, R * 0.25, H * 0.1, -0.4, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+
     function drawBoat(x, color, mine) {
       const sy = Y(0);
       if (sy < -60 || sy > ch + 40) return;
@@ -334,13 +434,42 @@
     }
 
     function drawHook(k, color, mine, t) {
-      const hx = X(k.x);
+      if (k.state === 'snap') {
+        // Bitten through: just a limp, frayed bit of line hanging from the rod.
+        ctx.strokeStyle = mine ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.55)';
+        ctx.lineWidth = mine ? 2 : 1.3;
+        ctx.beginPath();
+        ctx.moveTo(X(k.castX + 4), Y(-46));
+        for (let s = 1; s <= 6; s++) ctx.lineTo(X(k.castX + 4 + Math.sin(t * 3 + s) * s * 0.8), Y(-46 + s * 7));
+        ctx.stroke();
+        return;
+      }
+      const jit = k.stun ? Math.sin(t * 90) * px(2) : 0;
+      const hx = X(k.x) + jit;
       const hy = Y(k.y);
       // The line, from the rod tip on the boat down to the hook.
       ctx.strokeStyle = mine ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.55)';
       ctx.lineWidth = mine ? 2 : 1.3;
       ctx.beginPath(); ctx.moveTo(X(k.castX + 4), Y(-46)); ctx.lineTo(hx, hy - px(10)); ctx.stroke();
-      if (mine && k.state !== 'up') {
+      if (k.stun) {
+        // Stung: crackling yellow sparks all round the hook.
+        ctx.save();
+        ctx.strokeStyle = '#ffe94d';
+        ctx.shadowColor = '#ffe94d';
+        ctx.shadowBlur = 8;
+        ctx.lineWidth = Math.max(1.5, px(2));
+        const r0 = px(S.HOOK_R) + 6;
+        for (let i = 0; i < 6; i++) {
+          const a = i * (Math.PI / 3) + Math.floor(t * 14) * 0.7;
+          ctx.beginPath();
+          ctx.moveTo(hx + Math.cos(a) * r0, hy + Math.sin(a) * r0);
+          ctx.lineTo(hx + Math.cos(a + 0.25) * (r0 + 7), hy + Math.sin(a + 0.25) * (r0 + 7));
+          ctx.lineTo(hx + Math.cos(a - 0.1) * (r0 + 13), hy + Math.sin(a - 0.1) * (r0 + 13));
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+      if (mine && !S.done(k)) {
         const pulse = (Math.sin(t * 6) + 1) / 2;
         ctx.strokeStyle = color;
         ctx.globalAlpha = 0.35 + pulse * 0.4;
@@ -398,6 +527,7 @@
       ctx.lineWidth = 1.5;
       ctx.strokeRect(x - 3, gy(camY), w + 6, Math.max(4, gy(camY + ch / scale) - gy(camY)));
       for (const k of hooks) {
+        if (k.state === 'snap') continue;
         const p = players.get(k.id);
         const mine = k.id === meId;
         ctx.fillStyle = p?.color || '#fff';
@@ -430,7 +560,7 @@
         wantScale = cw / S.W;
         const viewH = ch / wantScale;
         const me = hooks.find((k) => k.id === meId);
-        if (!me || me.state === 'wait' || me.state === 'up') wantY = -SKY;
+        if (!me || me.state === 'wait' || S.done(me)) wantY = -SKY;
         else wantY = me.y - viewH * (me.state === 'sink' ? 0.3 : 0.62);
         wantY = Math.max(-SKY, Math.min(S.DEPTH + BED - viewH, wantY));
       }
@@ -466,12 +596,17 @@
 
       // Fish still swimming (caught ones vanish the moment they're hooked).
       const gone = new Map();
-      for (const c of caught) if (c.t <= t) gone.set(c.fid, c);
+      for (const c of caught) if (c.t <= t) gone.set(c.fid, c); // caught, or eaten along with a snapped line
       const top = camY - 60;
       const bottom = camY + ch / scale + 60;
       for (const f of fish) {
         if (gone.has(f.id) || f.y < top || f.y > bottom) continue;
         drawFish(X(S.fishX(f, t)), Y(f.y), f, t, f.dir);
+      }
+      for (const c of critters) {
+        const cy = S.yAt(c, t);
+        if (cy < top - 40 || cy > bottom + 40) continue;
+        (c.kind === 'shark' ? drawShark : drawJelly)(X(S.fishX(c, t)), Y(cy), c, t);
       }
 
       // Pop-ups for new catches.
@@ -481,6 +616,16 @@
         const k = hooks.find((q) => q.id === c.by);
         const tr = S.TIERS[c.tier];
         popups.push({ x: k ? k.x : S.W / 2, y: k ? k.y : 0, text: `+${tr.points} ${tr.name}`, tier: c.tier, at: now });
+      }
+      // …and for snapped lines and stings, the first moment each one shows.
+      for (const k of hooks) {
+        const f = flagged.get(k.id) || { snap: false, stun: false };
+        if (k.state === 'snap' && !f.snap) {
+          const lost = caught.filter((c) => c.by === k.id && c.lostT != null).length;
+          popups.push({ x: k.x, y: k.y, text: lost ? `SNAP! 🦈 −${lost} fish` : 'SNAP! 🦈', color: '#ff5a5a', at: now });
+        }
+        if (k.stun && !f.stun) popups.push({ x: k.x, y: k.y, text: 'Stung! ⚡', color: '#ffe94d', at: now });
+        flagged.set(k.id, { snap: k.state === 'snap', stun: k.stun });
       }
 
       surface(t);
@@ -495,7 +640,7 @@
         const mine = k.id === meId;
         drawHook(k, color, mine, t);
         // What's on the hook dangles from it, fanned out.
-        const on = caught.filter((c) => c.by === k.id && c.t <= t);
+        const on = k.state === 'snap' ? [] : caught.filter((c) => c.by === k.id && c.t <= t);
         on.forEach((c, i) => {
           const f = fish[c.fid];
           const side = i % 2 ? -1 : 1;
@@ -506,7 +651,7 @@
         });
         const underwater = k.state === 'sink' || k.state === 'reel';
         if ((tv || !mine) && (underwater || !tv)) tag(X(k.x), Y(k.y) - px(22), p?.name || '', color, mine);
-        else if (k.state !== 'up') tag(X(k.x), Y(k.y) - px(24) - 12, 'YOU', '#fff', true);
+        else if (!S.done(k)) tag(X(k.x), Y(k.y) - px(24) - 12, 'YOU', '#fff', true);
         if (tv && Y(0) > -40) tag(X(k.castX), Y(-52), p?.name || '', color, false);
       }
 
@@ -523,7 +668,7 @@
         ctx.strokeStyle = 'rgba(8,12,40,0.9)';
         const y = Y(p.y) - 30 - a * 50;
         ctx.strokeText(p.text, X(p.x), y);
-        ctx.fillStyle = tierColor(p.tier, t);
+        ctx.fillStyle = p.color || tierColor(p.tier, t);
         ctx.fillText(p.text, X(p.x), y);
       }
       ctx.restore();

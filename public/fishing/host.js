@@ -83,7 +83,7 @@
             class: 'btn', disabled: need > 0, onclick: () => socket.emit('game:start'),
             text: need > 0 ? 'Waiting for players' : 'Everybody’s in. Start!'
           }),
-          h('div', { class: 'muted', text: 'Everyone drops their hook at the same time and steers it with ◀ ▶ on their phone. Dodge the small fry to reach the rare fish deep down. The ★ player can also start.' })
+          h('div', { class: 'muted', text: 'Everyone drops their hook at the same time and steers it with ◀ ▶ on their phone. Dodge the small fry to reach the rare fish deep down. A shark snaps your line and you lose your whole catch; a jellyfish stings you still for a second. The ★ player can also start.' })
         )
       )
     );
@@ -107,7 +107,10 @@
         h('span', { class: `fi-swatch${t.key === 'godlike' ? ' god' : ''}`, style: { width: `${t.len * 0.45}px` } }),
         h('span', { class: 'fi-legend-name', text: t.name }),
         h('b', { text: `${t.points}` }))),
-      h('p', { class: 'muted fi-legend-note', text: 'Smaller fish are rarer. The deeper you go, the rarer they get.' }));
+      h('p', { class: 'muted fi-legend-note', text: 'Smaller fish are rarer. The deeper you go, the rarer they get.' }),
+      h('div', { class: 'fi-side-head', text: 'Watch out' }),
+      h('p', { class: 'muted fi-legend-note', text: '🦈 Sharks snap your line. You lose everything on it.' }),
+      h('p', { class: 'muted fi-legend-note', text: '🪼 Jellyfish sting. Your hook freezes for 1 second.' }));
   }
 
   function results(s) {
@@ -122,7 +125,7 @@
           return h('div', { class: 'fi-results-row', style: { '--c': p?.color || '#fff' } },
             h('span', { class: 'fi-name', text: p?.name || '?' }),
             h('span', { class: 'fi-chips' },
-              r.fish.length ? [...r.fish].sort((a, b) => b - a).map(tierChip) : h('span', { class: 'muted', text: r.bottomed ? 'Hit the bottom, empty hook' : 'Nothing' })),
+              r.fish.length ? [...r.fish].sort((a, b) => b - a).map(tierChip) : h('span', { class: 'muted', text: r.snapped ? '🦈 Line snapped by a shark' : r.bottomed ? 'Hit the bottom, empty hook' : 'Nothing' })),
             h('b', { class: 'fi-pts', text: `+${r.points}` }));
         })),
       h('p', { class: 'muted', text: s.lastRoundOfGame ? 'Final scores coming up…' : 'Next round coming up…' }));

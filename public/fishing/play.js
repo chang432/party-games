@@ -182,7 +182,9 @@
     if (k) {
       const m = Math.round(k.y / 10);
       if (k.state === 'wait') text = 'Line up your drop with ◀ ▶';
-      else if (k.state === 'sink') text = `⬇ ${m} m · steer around the small fry`;
+      else if (k.state === 'snap') text = '🦈 A shark bit your line! Waiting for the others…';
+      else if (k.stun) text = `⚡ Stung by a jellyfish! ${m} m`;
+      else if (k.state === 'sink') text = `⬇ ${m} m · dodge the small fry and the sharks`;
       else if (k.state === 'reel') text = n ? `🎣 Fish on! ${m} m · grab more on the way up` : `⬆ ${m} m · hit the bottom, reeling in`;
       else text = n ? `Landed ${n} fish! Waiting for the others…` : 'Nothing this time. Waiting for the others…';
     }
@@ -196,7 +198,7 @@
     return screen(
       h('div', { class: 'big-emoji', text: '🎣' }),
       h('h2', { class: 'center', text: `You’re in, ${s.me.name}!` }),
-      h('p', { class: 'center muted', text: `${count} ${count === 1 ? 'player' : 'players'} so far. Everyone drops at once. Steer your hook with ◀ ▶, dodge the small fry and go deep for the rare ones.` }),
+      h('p', { class: 'center muted', text: `${count} ${count === 1 ? 'player' : 'players'} so far. Everyone drops at once. Steer your hook with ◀ ▶, dodge the small fry and go deep for the rare ones. Sharks snap your line; jellyfish sting you still for a second.` }),
       s.me.vip && h('div', { class: 'sk-rounds fi-phone-rounds' },
         h('span', { class: 'muted', text: 'Rounds:' }),
         s.roundOptions.map((n) => h('button', {
@@ -229,10 +231,10 @@
     const fish = mine ? [...mine.fish].sort((a, b) => b - a) : [];
     const m = meP(s);
     return screen(
-      h('div', { class: 'big-emoji', text: fish.length ? (fish[0] >= S.GOD - 1 ? '🤩' : '🐟') : '🫧' }),
-      h('h2', { class: 'center', text: fish.length ? `+${mine.points} points` : 'Empty hook' }),
+      h('div', { class: 'big-emoji', text: mine?.snapped ? '🦈' : fish.length ? (fish[0] >= S.GOD - 1 ? '🤩' : '🐟') : '🫧' }),
+      h('h2', { class: 'center', text: mine?.snapped ? 'Snapped!' : fish.length ? `+${mine.points} points` : 'Empty hook' }),
       h('div', { class: 'fi-chips center-chips' },
-        fish.length ? fish.map(tierChip) : h('span', { class: 'muted', text: mine?.bottomed ? 'You touched the bottom without a bite.' : 'Nothing bit this time.' })),
+        fish.length ? fish.map(tierChip) : h('span', { class: 'muted', text: mine?.snapped ? 'A shark bit through your line. Everything on it is gone.' : mine?.bottomed ? 'You touched the bottom without a bite.' : 'Nothing bit this time.' })),
       m && h('div', { class: 'mini-board' },
         h('div', null, h('span', { text: 'Total' }), h('span', { text: `${m.points} points` })),
         h('div', null, h('span', { text: 'Place' }), h('span', { text: `${ordinal(place(s))} of ${ranked(s).length}` }))),

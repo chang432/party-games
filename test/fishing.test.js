@@ -104,6 +104,82 @@ test('a hook that touches the sea floor comes back up empty', () => {
   assert.ok(t < S.CAST_S + S.DEPTH / S.SINK_V + S.DEPTH / S.REEL_V + 1);
 });
 
+const stillCritter = (id, kind, x, y) => ({ id, kind, y, x0: x + S.MARGIN, dir: 1, v: 0, len: S.CRITTERS[kind].len, h: S.CRITTERS[kind].h, bob: 0, ph: 0 });
+
+test('critters: same seed, same sharks and jellyfish, and the fish are unchanged by them', () => {
+  assert.deepEqual(S.makeCritters(7), S.makeCritters(7));
+  const c = S.makeCritters(7);
+  assert.ok(c.some((q) => q.kind === 'shark') && c.some((q) => q.kind === 'jelly'));
+  for (const q of c) assert.ok(q.y >= S.FIRST_FISH && q.y <= S.LAST_FISH);
+});
+
+test('a shark snaps the line: the hook and everything on it are lost', () => {
+  const still = (id, tier, x, y) => ({ id, tier, y, x0: x + S.MARGIN, dir: 1, v: 0, len: S.TIERS[tier].len, h: S.TIERS[tier].len * 0.46 });
+  const fish = [still(0, 4, 300, 1200)];
+  const critters = [stillCritter(0, 'shark', 300, 600)];
+  const k = { ...S.newHook('a', 300), steer: 0 };
+  const taken = new Set();
+  const events = [];
+  let t = 0;
+  // Steer around the shark on the way down, bite the fish, then reel straight into the shark.
+  while (!S.done(k) && t < 40) {
+    k.x = k.state === 'sink' && k.y < 700 ? 500 : 300;
+    S.step(fish, [k], taken, t, DT, critters, events);
+    t += DT;
+  }
+  assert.equal(k.state, 'snap');
+  assert.equal(k.snapped, true);
+  assert.deepEqual(k.catches, []);
+  assert.equal(events.length, 1);
+  assert.deepEqual(events[0].lost, [0]);
+  assert.ok(Math.abs(k.y - 600) < 60, `snapped at the shark (${k.y})`);
+});
+
+test('a jellyfish stings: the hook freezes for a second, then carries on; it only stings once', () => {
+  const critters = [stillCritter(0, 'jelly', 300, 500)];
+  const k = { ...S.newHook('a', 300), steer: 0 };
+  const taken = new Set();
+  const events = [];
+  let t = 0;
+  while (!events.length && t < 20) { S.step([], [k], taken, t, DT, critters, events); t += DT; }
+  assert.equal(events[0].type, 'sting');
+  const [x, y] = [k.x, k.y];
+  k.steer = 1;
+  while (t < events[0].t + S.STING_S - DT) { S.step([], [k], taken, t, DT, critters, events); t += DT; }
+  assert.equal(k.x, x, 'no steering while stung');
+  assert.equal(k.y, y, 'no sinking while stung');
+  for (let i = 0; i < 4; i++) { S.step([], [k], taken, t, DT, critters, events); t += DT; }
+  assert.ok(k.y > y && k.x > x, 'moving again');
+  while (!S.done(k) && t < 60) { S.step([], [k], taken, t, DT, critters, events); t += DT; }
+  assert.equal(k.state, 'up');
+  assert.equal(events.length, 1, 'stung once, not again on the way back up');
+});
+
+test('the room takes back the points for fish lost to a shark', () => {
+  const { room, players: [ann] } = makeRoom(['ANN']);
+  room.start();
+  const k = room.hooks.get(ann.id);
+  room.fish = [{ id: 0, tier: S.GOD, y: 400, x0: k.x + S.MARGIN, dir: 1, v: 0, len: 26, h: 12 }];
+  room.critters = [stillCritter(0, 'shark', k.x, 250)];
+  // Duck past the shark going down, then come back under it.
+  let guard = 0;
+  while (room.phase !== 'results' && guard++ < 3000) {
+    const sx = room.critters[0].x0 - S.MARGIN;
+    k.x = k.state === 'sink' && k.y < 330 ? sx + 200 : sx;
+    room.step(DT);
+  }
+  assert.equal(room.phase, 'results');
+  const r = room.lastRound.find((q) => q.id === ann.id);
+  assert.equal(r.snapped, true);
+  assert.deepEqual(r.fish, []);
+  const tot = room.totals.get(ann.id);
+  assert.equal(tot.points, 0);
+  assert.equal(tot.fish, 0);
+  assert.equal(tot.best, -1);
+  assert.ok(room.caught[0].lostT > room.caught[0].t, 'screens learn the catch was lost');
+  room.destroy();
+});
+
 test('steering: held buttons move the hook, never out of the sea', () => {
   const { room, players: [ann] } = makeRoom(['ANN']);
   assert.ok(room.start());
@@ -131,6 +207,7 @@ test('a room plays its rounds: cast → fishing → results → … → end, wit
   // A sea with just one Godlike fish, sitting right under ANN's hook, so the round has a known catch.
   const fid = 0;
   room.fish = [{ id: fid, tier: S.GOD, y: 400, x0: hooks.get(ann.id).x + S.MARGIN, dir: 1, v: 0, len: 26, h: 12 }];
+  room.critters = [];
 
   while (room.phase === 'cast') room.step(DT);
   assert.equal(room.phase, 'fishing');

@@ -23,6 +23,15 @@
   const HOOK_EDGE = 14; // hooks stay this far inside the sea
   const ROUND_MAX_S = 40; // a safety net: no round's fishing lasts longer than this
   const SUBSTEP = 1 / 80; // collision checks per second of sea time
+  const STING_S = 1; // a jellyfish sting freezes the hook this long
+
+  // Things in the sea that aren't fish. A shark bites through the line: the hook and everything
+  // on it are gone. A jellyfish stings: the hook freezes (no sinking, reeling or steering) for
+  // STING_S, and each jellyfish only stings a given hook once.
+  const CRITTERS = {
+    shark: { len: 150, h: 54, speed: [70, 125], first: 520, gap: [420, 560] },
+    jelly: { len: 30, h: 36, speed: [12, 30], first: 260, gap: [150, 230], bob: 12 }
+  };
 
   // Rarer fish are smaller, faster, worth more and live deeper. `from` is the shallowest depth
   // (as a fraction of the sea) where each kind can turn up; `odds` makes the top kinds scarcer still.
@@ -95,8 +104,42 @@
     return s - MARGIN;
   }
 
+  /** Every shark and jellyfish in a round's sea: { id, kind, y, x0, dir, v, len, h, bob, ph }.
+   *  Drawn from their own stream of the seed, so the fish are the same with or without them. */
+  function makeCritters(seed) {
+    const rnd = mulberry32(((seed >>> 0) ^ 0x9e3779b9) >>> 0);
+    const out = [];
+    for (const kind of Object.keys(CRITTERS)) {
+      const c = CRITTERS[kind];
+      let y = c.first + rnd() * c.gap[0] * 0.5;
+      while (y < LAST_FISH - 60) {
+        out.push({
+          id: out.length,
+          kind,
+          y: Math.round(y),
+          x0: rnd() * SPAN,
+          dir: rnd() < 0.5 ? -1 : 1,
+          v: c.speed[0] + rnd() * (c.speed[1] - c.speed[0]),
+          len: c.len,
+          h: c.h,
+          bob: c.bob || 0,
+          ph: rnd() * Math.PI * 2
+        });
+        y += c.gap[0] + rnd() * (c.gap[1] - c.gap[0]);
+      }
+    }
+    return out;
+  }
+
+  /** Where a fish or critter's centre is up and down at sea time t (jellyfish bob). */
+  const yAt = (f, t) => (f.bob ? f.y + Math.sin(t * 1.6 + f.ph) * f.bob : f.y);
+
+  /** A finished hook: back at the surface, or its line snapped. */
+  const done = (k) => k.state === 'up' || k.state === 'snap';
+  const stunned = (k, t) => (k.stunUntil || 0) > t;
+
   function touches(f, t, x, y) {
-    const dy = (y - f.y) / (f.h / 2 + HOOK_R);
+    const dy = (y - yAt(f, t)) / (f.h / 2 + HOOK_R);
     if (dy > 1 || dy < -1) return false;
     const dx = (x - fishX(f, t)) / (f.len / 2 + HOOK_R);
     return dx * dx + dy * dy <= 1;
@@ -110,23 +153,31 @@
   }
 
   function newHook(id, x) {
-    return { id, x, y: 0, state: 'wait', castX: x, catches: [], bottomed: false };
+    return { id, x, y: 0, state: 'wait', castX: x, catches: [], bottomed: false, snapped: false, stunUntil: 0, stungBy: [] };
   }
 
   /**
    * Moves the sea on from t to t + dt. Hooks: [{ id, x, y, state, castX, catches, steer }].
    * `taken` is the Set of fish ids already caught this round. Returns the new catches:
-   * [{ fid, by, t, x, y }], in the order they happened.
-   * States: wait (lining up at the surface) → sink → reel (something bit, or the bottom) → up.
+   * [{ fid, by, t, x, y }], in the order they happened. `critters` are the sharks and jellyfish;
+   * what they do is pushed onto `events`: { type: 'snap', by, t, cid, lost: [fish ids] } or
+   * { type: 'sting', by, t, cid }.
+   * States: wait (lining up at the surface) → sink → reel (something bit, or the bottom) → up,
+   * or → snap from sink or reel, when a shark bites the line. A stung hook keeps its state but
+   * stays put until stunUntil.
    */
-  function step(fish, hooks, taken, t, dt) {
+  function step(fish, hooks, taken, t, dt, critters = [], events = []) {
     const out = [];
     const n = Math.max(1, Math.ceil(dt / SUBSTEP - 1e-9));
     const h = dt / n;
     for (let i = 1; i <= n; i++) {
       const now = t + h * i;
       for (const k of hooks) {
-        if (k.state === 'up') continue;
+        if (done(k)) continue;
+        if (stunned(k, now)) {
+          hitShark(k, critters, now, events); // frozen, but a passing shark can still bite
+          continue;
+        }
         k.x = clampX(k.x + (k.steer || 0) * STEER_V * h);
         if (k.state === 'wait') {
           if (now < CAST_S) { k.castX = k.x; continue; }
@@ -140,6 +191,14 @@
           k.y -= REEL_V * h;
           if (k.y <= 0) { k.y = 0; k.state = 'up'; continue; }
         }
+        if (hitShark(k, critters, now, events)) continue;
+        for (const c of critters) {
+          if (c.kind !== 'jelly' || k.stungBy.includes(c.id) || Math.abs(c.y - k.y) > 80 || !touches(c, now, k.x, k.y)) continue;
+          k.stungBy.push(c.id);
+          k.stunUntil = now + STING_S;
+          events.push({ type: 'sting', by: k.id, t: now, cid: c.id });
+          break;
+        }
         for (const f of fish) {
           if (taken.has(f.id) || Math.abs(f.y - k.y) > 40 || !touches(f, now, k.x, k.y)) continue;
           taken.add(f.id);
@@ -152,11 +211,26 @@
     return out;
   }
 
+  /** If a shark touches hook k, its line snaps: the hook and its catch are lost. */
+  function hitShark(k, critters, now, events) {
+    for (const c of critters) {
+      if (c.kind !== 'shark' || Math.abs(c.y - k.y) > 80 || !touches(c, now, k.x, k.y)) continue;
+      const lost = k.catches;
+      k.catches = [];
+      k.state = 'snap';
+      k.snapped = true;
+      k.stunUntil = 0;
+      events.push({ type: 'snap', by: k.id, t: now, cid: c.id, lost });
+      return true;
+    }
+    return false;
+  }
+
   const pointsFor = (fish, ids) => ids.reduce((sum, id) => sum + TIERS[fish[id].tier].points, 0);
 
   return {
     W, DEPTH, MARGIN, SPAN, FIRST_FISH, LAST_FISH, CAST_S, SINK_V, REEL_V, STEER_V, HOOK_R, HOOK_EDGE,
-    ROUND_MAX_S, SUBSTEP, TIERS, GOD,
-    mulberry32, tierWeights, makeFish, fishX, touches, clampX, startX, newHook, step, pointsFor
+    ROUND_MAX_S, SUBSTEP, TIERS, GOD, STING_S, CRITTERS,
+    mulberry32, tierWeights, makeFish, makeCritters, fishX, yAt, done, stunned, touches, clampX, startX, newHook, step, pointsFor
   };
 });

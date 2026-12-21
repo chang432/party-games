@@ -19,15 +19,17 @@
     let seed = null;
     let round = null;
     let fish = [];
-    let critters = []; // sharks and jellyfish
+    let critters = []; // sharks, jellyfish, starfish and the treasure chest
+    let picked = new Map(); // starfish or chest id → { by, t } of whoever picked it up
+    let chestPopped = false;
     let bed = [];
     let players = new Map(); // id → { name, color }
     let meId = null;
     let caught = []; // [{ fid, tier, by, t }]
     let popped = new Set();
     let popups = [];
-    let flagged = new Map(); // hook id → { snap, stun } already announced with a pop-up
-    const buf = []; // ticks: { t, hooks: Map(id → [id, x, y, state, castX, stunned]) }
+    let flagged = new Map(); // hook id → { snap, stun, shield } already announced with a pop-up
+    const buf = []; // ticks: { t, hooks: Map(id → [id, x, y, state, castX, stunned, shielded]) }
     let offset = null; // sea time = performance.now()/1000 + offset
     let camY = -SKY;
     let scale = 1;
@@ -55,6 +57,8 @@
       popped = new Set();
       popups = [];
       flagged = new Map();
+      picked = new Map();
+      chestPopped = false;
       caught = [];
     }
 
@@ -65,6 +69,10 @@
 
     function setCaught(list) {
       caught = list || [];
+    }
+
+    function setPickups(list) {
+      picked = new Map((list || []).map((s) => [s.cid, s]));
     }
 
     function onTick(msg) {
@@ -101,7 +109,8 @@
           y: ha[2] + (hb[2] - ha[2]) * k,
           state: k > 0.5 ? hb[3] : ha[3],
           castX: ha[4] + (hb[4] - ha[4]) * k,
-          stun: Boolean(k > 0.5 ? hb[5] : ha[5])
+          stun: Boolean(k > 0.5 ? hb[5] : ha[5]),
+          shield: Boolean(k > 0.5 ? hb[6] : ha[6])
         });
       }
       return out;
@@ -412,6 +421,85 @@
       ctx.restore();
     }
 
+    function drawStar(cx, cy, c, t) {
+      const R = px(c.len / 2);
+      const pulse = (Math.sin(t * 4 + c.ph) + 1) / 2;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(t * 0.6 * c.dir + c.ph);
+      ctx.shadowColor = '#ffd36b';
+      ctx.shadowBlur = (tv ? 10 : 7) + pulse * 8;
+      ctx.fillStyle = '#ffa53d';
+      ctx.strokeStyle = '#ffe2a8';
+      ctx.lineWidth = Math.max(1, px(1.5));
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const a = -Math.PI / 2 + (i * Math.PI) / 5;
+        const r = i % 2 ? R * 0.45 : R;
+        ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = 'rgba(255,240,200,0.8)';
+      for (let i = 0; i < 5; i++) {
+        const a = -Math.PI / 2 + (i * 2 * Math.PI) / 5;
+        ctx.beginPath(); ctx.arc(Math.cos(a) * R * 0.5, Math.sin(a) * R * 0.5, Math.max(0.8, px(1.3)), 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    /** The treasure chest, centred at cx, cy; `open` once it's been grabbed and is on a hook. */
+    function drawChest(cx, cy, t, open = false, angle = 0) {
+      const L = px(CHEST_LEN);
+      const H = px(CHEST_H);
+      ctx.save();
+      ctx.translate(cx, cy);
+      if (angle) ctx.rotate(angle);
+      const glint = (Math.sin(t * 3) + 1) / 2;
+      ctx.shadowColor = '#ffd23f';
+      ctx.shadowBlur = (tv ? 12 : 8) + glint * 10;
+      // Box.
+      ctx.fillStyle = '#7a4a22';
+      ctx.fillRect(-L / 2, -H * 0.1, L, H * 0.6);
+      ctx.shadowBlur = 0;
+      if (open) {
+        ctx.fillStyle = '#ffd23f';
+        ctx.beginPath(); ctx.ellipse(0, -H * 0.1, L * 0.44, H * 0.22, 0, Math.PI, 0); ctx.fill();
+      }
+      // Lid: a rounded top, tipped back when open.
+      ctx.save();
+      if (open) { ctx.translate(-L / 2, -H * 0.1); ctx.rotate(-0.9); ctx.translate(L / 2, H * 0.1); }
+      ctx.fillStyle = '#93592a';
+      ctx.beginPath();
+      ctx.moveTo(-L / 2, -H * 0.1);
+      ctx.quadraticCurveTo(0, -H * 0.75, L / 2, -H * 0.1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      // Gold bands and lock.
+      ctx.fillStyle = '#e8b730';
+      ctx.fillRect(-L * 0.36, -H * 0.1, L * 0.09, H * 0.6);
+      ctx.fillRect(L * 0.27, -H * 0.1, L * 0.09, H * 0.6);
+      ctx.fillRect(-L / 2, -H * 0.14, L, H * 0.08);
+      ctx.fillRect(-L * 0.07, -H * 0.12, L * 0.14, H * 0.24);
+      ctx.fillStyle = '#3a220f';
+      ctx.fillRect(-L * 0.02, -H * 0.04, L * 0.04, H * 0.1);
+      // A twinkle.
+      const k = glint * glint;
+      ctx.strokeStyle = `rgba(255,255,255,${k})`;
+      ctx.lineWidth = 1.5;
+      const sx = L * 0.32;
+      const sy = -H * 0.35;
+      const r = 2 + k * px(5);
+      ctx.beginPath(); ctx.moveTo(sx - r, sy); ctx.lineTo(sx + r, sy); ctx.moveTo(sx, sy - r); ctx.lineTo(sx, sy + r); ctx.stroke();
+      ctx.restore();
+    }
+    const CHEST_LEN = 40;
+    const CHEST_H = 30;
+
     function drawBoat(x, color, mine) {
       const sy = Y(0);
       if (sy < -60 || sy > ch + 40) return;
@@ -451,6 +539,22 @@
       ctx.strokeStyle = mine ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.55)';
       ctx.lineWidth = mine ? 2 : 1.3;
       ctx.beginPath(); ctx.moveTo(X(k.castX + 4), Y(-46)); ctx.lineTo(hx, hy - px(10)); ctx.stroke();
+      if (k.shield) {
+        // Shielded: a shimmering bubble round the hook.
+        const r = px(S.HOOK_R) + 14 + Math.sin(t * 5) * 1.5;
+        ctx.save();
+        const g = ctx.createRadialGradient(hx - r * 0.3, hy - r * 0.3, r * 0.1, hx, hy, r);
+        g.addColorStop(0, 'rgba(255,255,255,0.28)');
+        g.addColorStop(0.7, 'rgba(120,230,255,0.14)');
+        g.addColorStop(1, 'rgba(120,230,255,0.45)');
+        ctx.fillStyle = g;
+        ctx.strokeStyle = 'rgba(170,240,255,0.9)';
+        ctx.shadowColor = '#7fe6ff';
+        ctx.shadowBlur = 10;
+        ctx.lineWidth = Math.max(1.5, px(2));
+        ctx.beginPath(); ctx.arc(hx, hy, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.restore();
+      }
       if (k.stun) {
         // Stung: crackling yellow sparks all round the hook.
         ctx.save();
@@ -606,7 +710,9 @@
       for (const c of critters) {
         const cy = S.yAt(c, t);
         if (cy < top - 40 || cy > bottom + 40) continue;
-        (c.kind === 'shark' ? drawShark : drawJelly)(X(S.fishX(c, t)), Y(cy), c, t);
+        if ((c.kind === 'star' || c.kind === 'chest') && picked.get(c.id)?.t <= t) continue;
+        if (c.kind === 'chest') drawChest(X(S.fishX(c, t)), Y(cy), t);
+        else ({ shark: drawShark, jelly: drawJelly, star: drawStar })[c.kind](X(S.fishX(c, t)), Y(cy), c, t);
       }
 
       // Pop-ups for new catches.
@@ -617,15 +723,25 @@
         const tr = S.TIERS[c.tier];
         popups.push({ x: k ? k.x : S.W / 2, y: k ? k.y : 0, text: `+${tr.points} ${tr.name}`, tier: c.tier, at: now });
       }
+      // …for the treasure…
+      const chest = critters.find((c) => c.kind === 'chest');
+      const got = chest && picked.get(chest.id);
+      if (got && got.t <= t && !chestPopped) {
+        chestPopped = true;
+        const k = hooks.find((q) => q.id === got.by);
+        popups.push({ x: k ? k.x : S.W / 2, y: k ? k.y : S.DEPTH, text: `+${S.CHEST_POINTS} Treasure!`, color: '#ffd23f', at: now });
+      }
       // …and for snapped lines and stings, the first moment each one shows.
       for (const k of hooks) {
-        const f = flagged.get(k.id) || { snap: false, stun: false };
+        const f = flagged.get(k.id) || { snap: false, stun: false, shield: false };
         if (k.state === 'snap' && !f.snap) {
           const lost = caught.filter((c) => c.by === k.id && c.lostT != null).length;
           popups.push({ x: k.x, y: k.y, text: lost ? `SNAP! 🦈 −${lost} fish` : 'SNAP! 🦈', color: '#ff5a5a', at: now });
         }
         if (k.stun && !f.stun) popups.push({ x: k.x, y: k.y, text: 'Stung! ⚡', color: '#ffe94d', at: now });
-        flagged.set(k.id, { snap: k.state === 'snap', stun: k.stun });
+        if (k.shield && !f.shield) popups.push({ x: k.x, y: k.y, text: 'Shield! ⭐', color: '#7fe6ff', at: now });
+        if (!k.shield && f.shield && k.state !== 'snap') popups.push({ x: k.x, y: k.y, text: 'Blocked! 🛡', color: '#7fe6ff', at: now });
+        flagged.set(k.id, { snap: k.state === 'snap', stun: k.stun, shield: k.shield });
       }
 
       surface(t);
@@ -649,6 +765,9 @@
           const wig = Math.sin(t * 9 + i) * 0.12;
           drawFish(X(k.x) + Math.sin(ang) * d, Y(k.y) + Math.cos(ang) * d, f, t, 1, -Math.PI / 2 - ang + wig);
         });
+        if (got && got.by === k.id && got.t <= t && k.state !== 'snap') {
+          drawChest(X(k.x), Y(k.y) + px(CHEST_H * 0.55 + S.HOOK_R), t, true, Math.sin(t * 2.5) * 0.15);
+        }
         const underwater = k.state === 'sink' || k.state === 'reel';
         if ((tv || !mine) && (underwater || !tv)) tag(X(k.x), Y(k.y) - px(22), p?.name || '', color, mine);
         else if (!S.done(k)) tag(X(k.x), Y(k.y) - px(24) - 12, 'YOU', '#fff', true);
@@ -694,7 +813,7 @@
     }
     requestAnimationFrame(frame);
 
-    return { canvas, fit, setRound, setPlayers, setCaught, onTick, hookOf, seaT };
+    return { canvas, fit, setRound, setPlayers, setCaught, setPickups, onTick, hookOf, seaT };
   }
 
   window.FishView = { create };

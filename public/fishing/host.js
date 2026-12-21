@@ -40,6 +40,7 @@
   }
 
   const tierChip = (tier) => h('span', { class: `fi-chip${tier === S.GOD ? ' god' : ''}`, style: { '--c': S.TIERS[tier].color }, text: S.TIERS[tier].name });
+  const treasureChip = () => h('span', { class: 'fi-chip', style: { '--c': '#ffd23f' }, text: `💰 Treasure +${S.CHEST_POINTS}` });
   const ranked = (s) => s.players.filter((p) => p.inGame).sort((a, b) => (b.points - a.points) || (b.best - a.best) || (b.fish - a.fish));
 
   function top(s) {
@@ -83,7 +84,7 @@
             class: 'btn', disabled: need > 0, onclick: () => socket.emit('game:start'),
             text: need > 0 ? 'Waiting for players' : 'Everybody’s in. Start!'
           }),
-          h('div', { class: 'muted', text: 'Everyone drops their hook at the same time and steers it with ◀ ▶ on their phone. Dodge the small fry to reach the rare fish deep down. A shark snaps your line and you lose your whole catch; a jellyfish stings you still for a second. The ★ player can also start.' })
+          h('div', { class: 'muted', text: 'Everyone drops their hook at the same time and steers it with ◀ ▶ on their phone. Dodge the small fry to reach the rare fish deep down. A shark snaps your line and you lose your whole catch; a jellyfish stings you still for a second. Grab a starfish for a shield that takes one hit. The ★ player can also start.' })
         )
       )
     );
@@ -110,7 +111,9 @@
       h('p', { class: 'muted fi-legend-note', text: 'Smaller fish are rarer. The deeper you go, the rarer they get.' }),
       h('div', { class: 'fi-side-head', text: 'Watch out' }),
       h('p', { class: 'muted fi-legend-note', text: '🦈 Sharks snap your line. You lose everything on it.' }),
-      h('p', { class: 'muted fi-legend-note', text: '🪼 Jellyfish sting. Your hook freezes for 1 second.' }));
+      h('p', { class: 'muted fi-legend-note', text: '🪼 Jellyfish sting. Your hook freezes for 1 second.' }),
+      h('p', { class: 'muted fi-legend-note', text: `💰 A treasure chest sits on the sea floor: +${S.CHEST_POINTS} to whoever grabs it.` }),
+      h('p', { class: 'muted fi-legend-note', text: '⭐ Starfish give a shield for one hit: a shark, or a bite on the way down (keep the fish, keep sinking).' }));
   }
 
   function results(s) {
@@ -125,7 +128,8 @@
           return h('div', { class: 'fi-results-row', style: { '--c': p?.color || '#fff' } },
             h('span', { class: 'fi-name', text: p?.name || '?' }),
             h('span', { class: 'fi-chips' },
-              r.fish.length ? [...r.fish].sort((a, b) => b - a).map(tierChip) : h('span', { class: 'muted', text: r.snapped ? '🦈 Line snapped by a shark' : r.bottomed ? 'Hit the bottom, empty hook' : 'Nothing' })),
+              r.treasure && treasureChip(),
+              r.fish.length ? [...r.fish].sort((a, b) => b - a).map(tierChip) : !r.treasure && h('span', { class: 'muted', text: r.snapped ? '🦈 Line snapped by a shark' : r.bottomed ? 'Hit the bottom, empty hook' : 'Nothing' })),
             h('b', { class: 'fi-pts', text: `+${r.points}` }));
         })),
       h('p', { class: 'muted', text: s.lastRoundOfGame ? 'Final scores coming up…' : 'Next round coming up…' }));
@@ -176,6 +180,7 @@
       view.setRound(s.round, s.seed);
       view.setPlayers(s.players, null);
       view.setCaught(s.caught);
+      view.setPickups(s.pickups);
       if (s.tick) view.onTick(s.tick);
     }
     const key = [s.code, s.phase === 'lobby' ? 'lobby' : isStage ? 'stage' : s.phase].join(':');

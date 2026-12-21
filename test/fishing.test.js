@@ -137,13 +137,16 @@ test('a hook that touches the sea floor comes back up empty', () => {
   assert.ok(t < S.CAST_S + S.DEPTH / S.SINK_V + S.DEPTH / S.REEL_V + 1);
 });
 
-const stillCritter = (id, kind, x, y) => ({ id, kind, y, x0: x + S.MARGIN, dir: 1, v: 0, len: S.CRITTERS[kind].len, h: S.CRITTERS[kind].h, bob: 0, ph: 0 });
+const stillCritter = (id, kind, x, y) => {
+  const size = kind === 'chest' ? S.CHEST : S.CRITTERS[kind];
+  return { id, kind, y, x0: x + S.MARGIN, dir: 1, v: 0, len: size.len, h: size.h, bob: 0, ph: 0 };
+};
 
 test('critters: same seed, same sharks and jellyfish, and the fish are unchanged by them', () => {
   assert.deepEqual(S.makeCritters(7), S.makeCritters(7));
   const c = S.makeCritters(7);
   assert.ok(c.some((q) => q.kind === 'shark') && c.some((q) => q.kind === 'jelly'));
-  for (const q of c) assert.ok(q.y >= S.FIRST_FISH && q.y <= S.LAST_FISH);
+  for (const q of c) if (q.kind !== 'chest') assert.ok(q.y >= S.FIRST_FISH && q.y <= S.LAST_FISH);
 });
 
 test('a shark snaps the line: the hook and everything on it are lost', () => {
@@ -186,6 +189,96 @@ test('a jellyfish stings: the hook freezes for a second, then carries on; it onl
   while (!S.done(k) && t < 60) { S.step([], [k], taken, t, DT, critters, events); t += DT; }
   assert.equal(k.state, 'up');
   assert.equal(events.length, 1, 'stung once, not again on the way back up');
+});
+
+test('a starfish shield: the next bite on the way down keeps the fish and keeps sinking', () => {
+  const still = (id, tier, x, y) => ({ id, tier, y, x0: x + S.MARGIN, dir: 1, v: 0, len: S.TIERS[tier].len, h: S.TIERS[tier].len * 0.46 });
+  const fish = [still(0, 2, 300, 700), still(1, 3, 300, 1000)];
+  const critters = [stillCritter(0, 'star', 300, 400)];
+  const k = { ...S.newHook('a', 300), steer: 0 };
+  const other = { ...S.newHook('b', 300), steer: 0 };
+  const taken = new Set();
+  const events = [];
+  let t = 0;
+  while (k.state !== 'reel' && t < 40) { S.step(fish, [k], taken, t, DT, critters, events); t += DT; }
+  assert.deepEqual(events.map((e) => e.type), ['star', 'block']);
+  assert.equal(critters[0].gone, true, 'the starfish is used up');
+  assert.deepEqual(k.catches, [0, 1], 'kept the first fish, then the second one bit');
+  assert.ok(k.y > 950, `sank past the first fish (${k.y})`);
+  assert.equal(k.shield, false);
+  // Nobody else can have that starfish now.
+  let t2 = 0;
+  while (other.y < 600 && t2 < 40) { S.step([], [other], new Set(), t2, DT, critters, events); t2 += DT; }
+  assert.equal(other.shield, false);
+});
+
+test('a starfish shield: a shark touches the hook and the line holds, once', () => {
+  const critters = [stillCritter(0, 'star', 300, 400), stillCritter(1, 'shark', 300, 800), stillCritter(2, 'shark', 300, 1400)];
+  const k = { ...S.newHook('a', 300), steer: 0 };
+  const events = [];
+  let t = 0;
+  while (!S.done(k) && t < 60) { S.step([], [k], new Set(), t, DT, critters, events); t += DT; }
+  assert.deepEqual(events.map((e) => [e.type, e.cid]), [['star', 0], ['block', 1], ['snap', 2]]);
+  assert.equal(k.state, 'snap', 'the second shark gets it: the shield only takes one hit');
+});
+
+test('the room tells the screens which starfish are gone, and ticks carry the shield', () => {
+  const { room, players: [ann] } = makeRoom(['ANN']);
+  room.start();
+  const k = room.hooks.get(ann.id);
+  room.fish = [];
+  room.critters = [stillCritter(0, 'star', k.x, 300)];
+  let guard = 0;
+  while (!k.shield && guard++ < 2000) room.step(DT);
+  assert.equal(room.hostView().pickups.length, 1);
+  assert.equal(room.hostView().pickups[0].by, ann.id);
+  assert.equal(room.tickPayload().hooks[0][6], 1);
+  room.destroy();
+});
+
+test('the treasure chest: one on the sea floor, +10 to the first hook that touches it, lost if the line snaps', () => {
+  for (let seed = 1; seed <= 50; seed++) {
+    const chests = S.makeCritters(seed).filter((c) => c.kind === 'chest');
+    assert.equal(chests.length, 1);
+    const x = S.fishX(chests[0], 0);
+    assert.ok(x > 40 && x < S.W - 40 && chests[0].y > S.DEPTH - 40, 'on the floor, inside the sea');
+  }
+  const { room, players: [ann, bob] } = makeRoom();
+  room.start();
+  const a = room.hooks.get(ann.id);
+  const b = room.hooks.get(bob.id);
+  room.fish = [];
+  room.critters = [stillCritter(0, 'chest', 0, S.DEPTH - 15)];
+  let guard = 0;
+  while (room.phase !== 'results' && guard++ < 6000) {
+    a.x = b.x = room.critters[0].x0 - S.MARGIN; // both go for it; ANN is a little ahead
+    if (b.state === 'sink' && a.state === 'sink') b.y = Math.min(b.y, a.y - 50);
+    room.step(DT);
+  }
+  assert.equal(room.phase, 'results');
+  assert.equal(room.totals.get(ann.id).points, S.CHEST_POINTS);
+  assert.equal(room.totals.get(bob.id).points, 0, 'only one chest, and it was gone');
+  const r = room.lastRound.find((q) => q.id === ann.id);
+  assert.equal(r.treasure, true);
+  assert.equal(r.points, S.CHEST_POINTS);
+  assert.equal(r.bottomed, false, 'it grabbed the chest before touching the floor');
+  assert.deepEqual(room.hostView().pickups.map((p) => [p.kind, p.by]), [['chest', ann.id]]);
+  room.destroy();
+
+  // A shark on the way up takes the treasure with the line.
+  const chest = stillCritter(0, 'chest', 300, S.DEPTH - 15);
+  const k = { ...S.newHook('a', 300), steer: 0 };
+  const events = [];
+  let t = 0;
+  const critters = [chest, stillCritter(1, 'shark', 500, 1500)];
+  while (!S.done(k) && t < 80) {
+    k.x = k.state === 'reel' ? 500 : 300;
+    S.step([], [k], new Set(), t, DT, critters, events);
+    t += DT;
+  }
+  assert.deepEqual(events.map((e) => e.type), ['chest', 'snap']);
+  assert.equal(events[1].chest, true);
+  assert.equal(k.chest, false);
 });
 
 test('the room takes back the points for fish lost to a shark', () => {
@@ -250,7 +343,7 @@ test('a room plays its rounds: cast → fishing → results → … → end, wit
   assert.ok(room.caught.some((c) => c.fid === fid && c.by === ann.id), 'ANN caught the Godlike fish');
   const annRound = room.lastRound.find((r) => r.id === ann.id);
   assert.ok(annRound.fish.includes(S.GOD));
-  assert.ok(room.totals.get(ann.id).points >= 125);
+  assert.ok(room.totals.get(ann.id).points >= S.TIERS[S.GOD].points);
   assert.equal(room.totals.get(ann.id).best, S.GOD);
   assert.ok(sent.some((m) => m.event === 'tick'), 'hooks went out as ticks');
 

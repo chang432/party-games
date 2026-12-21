@@ -5,7 +5,8 @@
 // The first fish a hook touches bites, and the line reels straight back up, keeping anything
 // else it touches on the way. Smaller fish are rarer and worth more, and the deeper you go,
 // the rarer they get. Sharks bite through the line (the hook and its catch are lost), and
-// jellyfish sting the hook still for a second. Most points after the last round wins.
+// jellyfish sting the hook still for a second. A starfish gives a shield that takes one hit,
+// and a treasure chest on the sea floor is worth CHEST_POINTS. Most points after the last round wins.
 //
 // lobby → cast (line up) → fishing → results → cast … → end
 // `cast` and `fishing` are one running sea: the server steps it TICK_MS at a time and sends the
@@ -45,6 +46,7 @@ class Room extends BaseRoom {
     this.taken = new Set();
     this.hooks = new Map(); // playerId → hook (see sea.js)
     this.caught = []; // this round: [{ fid, tier, by, t, lostT? }]
+    this.pickups = []; // this round's starfish and treasure picked up: [{ cid, kind: 'star' | 'chest', by, t }]
     this.t = 0; // sea time this round, in seconds
     this.totals = new Map(); // playerId → { points, fish, tiers: [n per tier], best }
     this.lastRound = null;
@@ -88,6 +90,7 @@ class Room extends BaseRoom {
     this.critters = S.makeCritters(this.seed);
     this.taken = new Set();
     this.caught = [];
+    this.pickups = [];
     this.t = 0;
     this.lastRound = null;
     this.hooks = new Map();
@@ -136,9 +139,12 @@ class Room extends BaseRoom {
       tot.best = Math.max(tot.best, tier);
     }
     for (const e of events) {
-      if (e.type !== 'snap') continue; // a sting only shows in the hook's tick
+      if (e.type === 'star' || e.type === 'chest') this.pickups.push({ cid: e.cid, kind: e.type, by: e.by, t: round3(e.t) });
+      if (e.type === 'chest') this.totalsFor(e.by).points += S.CHEST_POINTS;
+      if (e.type !== 'snap') continue; // stings and shields show in the hooks' ticks
       // A shark took the line: everything on it is gone, points and all.
       const tot = this.totalsFor(e.by);
+      if (e.chest) tot.points -= S.CHEST_POINTS;
       for (const fid of e.lost) {
         const tier = this.fish[fid].tier;
         tot.points -= S.TIERS[tier].points;
@@ -162,7 +168,7 @@ class Room extends BaseRoom {
     return {
       round: this.round,
       t: Math.round(this.t * 1000) / 1000,
-      hooks: [...this.hooks.values()].map((k) => [k.id, Math.round(k.x * 10) / 10, Math.round(k.y * 10) / 10, k.state, Math.round(k.castX), S.stunned(k, this.t) ? 1 : 0])
+      hooks: [...this.hooks.values()].map((k) => [k.id, Math.round(k.x * 10) / 10, Math.round(k.y * 10) / 10, k.state, Math.round(k.castX), S.stunned(k, this.t) ? 1 : 0, k.shield ? 1 : 0])
     };
   }
 
@@ -178,7 +184,8 @@ class Room extends BaseRoom {
     this.lastRound = [...this.hooks.values()].map((k) => ({
       id: k.id,
       fish: k.catches.map((fid) => this.fish[fid].tier),
-      points: S.pointsFor(this.fish, k.catches),
+      points: S.pointsFor(this.fish, k.catches) + (k.chest ? S.CHEST_POINTS : 0),
+      treasure: k.chest,
       bottomed: k.bottomed,
       snapped: k.snapped
     }));
@@ -246,6 +253,7 @@ class Room extends BaseRoom {
       castS: S.CAST_S,
       tick: live || this.phase === 'results' ? this.tickPayload() : null,
       caught: this.phase === 'lobby' || this.phase === 'end' ? [] : this.caught,
+      pickups: this.phase === 'lobby' || this.phase === 'end' ? [] : this.pickups,
       lastRound: this.phase === 'results' || this.phase === 'end' ? this.lastRound : null,
       lastRoundOfGame: this.round >= this.settings.rounds,
       players: this.playersView().map((p) => {

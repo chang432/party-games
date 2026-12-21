@@ -24,13 +24,23 @@
   const ROUND_MAX_S = 55; // a safety net (a full dive to the floor and back is ~37 s): no round's fishing lasts longer than this
   const SUBSTEP = 1 / 80; // collision checks per second of sea time
   const STING_S = 1; // a jellyfish sting freezes the hook this long
+  const CHEST_POINTS = 10; // the treasure chest on the sea floor
+  const SPARED_S = 1.5; // after a shield blocks a shark, that shark can't bite this hook again for this long
 
   // Things in the sea that aren't fish. A shark bites through the line: the hook and everything
   // on it are gone. A jellyfish stings: the hook freezes (no sinking, reeling or steering) for
-  // STING_S, and each jellyfish only stings a given hook once.
+  // STING_S, and each jellyfish only stings a given hook once. A starfish gives the first hook
+  // that touches it a shield (then it's gone for everyone): the shield takes one hit, either the
+  // next fish bite on the way down (the fish is caught but the hook keeps sinking) or a shark
+  // at any time (the line holds). A hook carries one shield at most; it passes over starfish
+  // while it has one, leaving them for someone else. Each sea also has one treasure chest sitting
+  // on the floor: the first hook to touch it grabs it (+CHEST_POINTS) and reels up. It rides the
+  // line like a fish, so a shark that snaps the line takes the treasure too.
+  const CHEST = { len: 40, h: 30 };
   const CRITTERS = {
     shark: { len: 110, h: 40, speed: [90, 150], first: 0.22, gap: [420, 560] }, // first: the shallowest, as a fraction of DEPTH
-    jelly: { len: 30, h: 36, speed: [12, 30], first: 0.11, gap: [150, 230], bob: 12 }
+    jelly: { len: 30, h: 36, speed: [12, 30], first: 0.11, gap: [150, 230], bob: 12 },
+    star: { len: 26, h: 26, speed: [6, 14], first: 0.15, gap: [900, 1500], bob: 6 }
   };
 
   // Rarer fish are smaller, faster, worth more and live deeper. `from` is the shallowest depth
@@ -38,14 +48,14 @@
   const TIERS = [
     // Useless: the biggest, slowest fish in the sea. Worth nothing, but it still bites and ends your dive.
     { key: 'useless', name: 'Useless', color: '#8f8466', points: 0, len: 112, speed: 55, from: 0, odds: 2.2 },
-    { key: 'basic', name: 'Basic', color: '#a9b8c9', points: 1, len: 88, speed: 72, from: 0 },
-    { key: 'common', name: 'Common', color: '#7bd389', points: 2, len: 76, speed: 92, from: 0 },
-    { key: 'uncommon', name: 'Uncommon', color: '#4cc9f0', points: 4, len: 66, speed: 115, from: 0.1 },
-    { key: 'rare', name: 'Rare', color: '#5b7cff', points: 8, len: 56, speed: 144, from: 0.22 },
-    { key: 'superrare', name: 'Super Rare', color: '#b388ff', points: 15, len: 47, speed: 176, from: 0.36 },
-    { key: 'epic', name: 'Epic', color: '#ff5dd8', points: 30, len: 39, speed: 216, from: 0.5, odds: 0.85, erratic: 0.5 },
-    { key: 'legendary', name: 'Legendary', color: '#ffb627', points: 60, len: 32, speed: 264, from: 0.64, odds: 0.55, erratic: 0.7 },
-    { key: 'godlike', name: 'Godlike', color: '#ffffff', points: 125, len: 26, speed: 320, from: 0.78, odds: 0.22, erratic: 0.9 }
+    { key: 'basic', name: 'Basic', color: '#a9b8c9', points: 2, len: 88, speed: 72, from: 0 },
+    { key: 'common', name: 'Common', color: '#7bd389', points: 5, len: 76, speed: 92, from: 0 },
+    { key: 'uncommon', name: 'Uncommon', color: '#4cc9f0', points: 10, len: 66, speed: 115, from: 0.1 },
+    { key: 'rare', name: 'Rare', color: '#5b7cff', points: 20, len: 56, speed: 144, from: 0.22 },
+    { key: 'superrare', name: 'Super Rare', color: '#b388ff', points: 35, len: 47, speed: 176, from: 0.36 },
+    { key: 'epic', name: 'Epic', color: '#ff5dd8', points: 50, len: 39, speed: 216, from: 0.5, odds: 0.85, erratic: 0.5 },
+    { key: 'legendary', name: 'Legendary', color: '#ffb627', points: 100, len: 32, speed: 264, from: 0.64, odds: 0.55, erratic: 0.7 },
+    { key: 'godlike', name: 'Godlike', color: '#ffffff', points: 150, len: 26, speed: 320, from: 0.78, odds: 0.22, erratic: 0.9 }
   ];
   // `erratic` is the chance a fish of that kind doesn't swim straight: it surges, stalls, doubles
   // back and weaves up and down (see wiggle below). Kinds without it always swim straight.
@@ -160,10 +170,12 @@
         y += c.gap[0] + rnd() * (c.gap[1] - c.gap[0]);
       }
     }
+    // Last, so it doesn't change where anything else is.
+    out.push({ id: out.length, kind: 'chest', y: DEPTH - CHEST.h / 2, x0: MARGIN + 60 + rnd() * (W - 120), dir: 1, v: 0, len: CHEST.len, h: CHEST.h, bob: 0, ph: 0 });
     return out;
   }
 
-  /** Where a fish or critter's centre is up and down at sea time t (jellyfish bob). */
+  /** Where a fish or critter's centre is up and down at sea time t (jellyfish and starfish bob). */
   const yAt = (f, t) => (f.bob ? f.y + Math.sin(t * 1.6 + f.ph) * f.bob : f.y + waves(f.wy, t));
 
   /** A finished hook: back at the surface, or its line snapped. */
@@ -185,15 +197,19 @@
   }
 
   function newHook(id, x) {
-    return { id, x, y: 0, state: 'wait', castX: x, catches: [], bottomed: false, snapped: false, stunUntil: 0, stungBy: [] };
+    return { id, x, y: 0, state: 'wait', castX: x, catches: [], bottomed: false, snapped: false, stunUntil: 0, stungBy: [], shield: false, spared: null, chest: false };
   }
 
   /**
    * Moves the sea on from t to t + dt. Hooks: [{ id, x, y, state, castX, catches, steer }].
    * `taken` is the Set of fish ids already caught this round. Returns the new catches:
    * [{ fid, by, t, x, y }], in the order they happened. `critters` are the sharks and jellyfish;
-   * what they do is pushed onto `events`: { type: 'snap', by, t, cid, lost: [fish ids] } or
-   * { type: 'sting', by, t, cid }.
+   * what they do is pushed onto `events`: { type: 'snap', by, t, cid, lost: [fish ids] },
+   * { type: 'sting', by, t, cid }, { type: 'star', by, t, cid } (picked up a shield) or
+   * { type: 'block', by, t, cid?, fid? } (the shield took a shark or a fish bite) or
+   * { type: 'chest', by, t, cid } (grabbed the treasure). A snap's event has `chest: true` if
+   * the treasure was on the line. A starfish or chest that's been picked up gets `gone: true`,
+   * so step mutates `critters`.
    * States: wait (lining up at the surface) → sink → reel (something bit, or the bottom) → up,
    * or → snap from sink or reel, when a shark bites the line. A stung hook keeps its state but
    * stays put until stunUntil.
@@ -231,28 +247,58 @@
           events.push({ type: 'sting', by: k.id, t: now, cid: c.id });
           break;
         }
+        if (!k.shield) {
+          for (const c of critters) {
+            if (c.kind !== 'star' || c.gone || Math.abs(c.y - k.y) > 60 || !touches(c, now, k.x, k.y)) continue;
+            c.gone = true;
+            k.shield = true;
+            events.push({ type: 'star', by: k.id, t: now, cid: c.id });
+            break;
+          }
+        }
+        for (const c of critters) {
+          if (c.kind !== 'chest' || c.gone || Math.abs(c.y - k.y) > 60 || !touches(c, now, k.x, k.y)) continue;
+          c.gone = true;
+          k.chest = true;
+          events.push({ type: 'chest', by: k.id, t: now, cid: c.id });
+          if (k.state === 'sink') k.state = 'reel'; // grab it and head up
+        }
         for (const f of fish) {
           if (taken.has(f.id) || Math.abs(f.y - k.y) > 40 + WIGGLE_Y || !touches(f, now, k.x, k.y)) continue;
           taken.add(f.id);
           k.catches.push(f.id);
           out.push({ fid: f.id, by: k.id, t: now, x: fishX(f, now), y: yAt(f, now) });
-          if (k.state === 'sink') k.state = 'reel'; // a bite: reel up, and keep anything else we hit
+          if (k.state !== 'sink') continue;
+          if (k.shield) { // the shield takes the bite: keep the fish and keep sinking
+            k.shield = false;
+            events.push({ type: 'block', by: k.id, t: now, fid: f.id });
+          } else k.state = 'reel'; // a bite: reel up, and keep anything else we hit
         }
       }
     }
     return out;
   }
 
-  /** If a shark touches hook k, its line snaps: the hook and its catch are lost. */
+  /** If a shark touches hook k, its line snaps: the hook and its catch are lost (unless it has a shield). */
   function hitShark(k, critters, now, events) {
     for (const c of critters) {
       if (c.kind !== 'shark' || Math.abs(c.y - k.y) > 80 || !touches(c, now, k.x, k.y)) continue;
+      if (k.spared && k.spared.cid === c.id && now < k.spared.until) continue;
+      if (k.shield) {
+        k.shield = false;
+        k.spared = { cid: c.id, until: now + SPARED_S }; // time to get clear of the shark it just blocked
+        events.push({ type: 'block', by: k.id, t: now, cid: c.id });
+        continue;
+      }
       const lost = k.catches;
+      const chest = k.chest;
       k.catches = [];
+      k.chest = false;
       k.state = 'snap';
       k.snapped = true;
       k.stunUntil = 0;
-      events.push({ type: 'snap', by: k.id, t: now, cid: c.id, lost });
+      k.shield = false;
+      events.push({ type: 'snap', by: k.id, t: now, cid: c.id, lost, chest });
       return true;
     }
     return false;
@@ -262,7 +308,7 @@
 
   return {
     W, DEPTH, MARGIN, SPAN, FIRST_FISH, LAST_FISH, CAST_S, SINK_V, REEL_V, STEER_V, HOOK_R, HOOK_EDGE,
-    ROUND_MAX_S, SUBSTEP, TIERS, GOD, STING_S, CRITTERS, WIGGLE_Y,
+    ROUND_MAX_S, SUBSTEP, TIERS, GOD, STING_S, SPARED_S, CHEST_POINTS, CHEST, CRITTERS, WIGGLE_Y,
     mulberry32, tierWeights, makeFish, makeCritters, fishX, fishDir, yAt, done, stunned, touches, clampX, startX, newHook, step, pointsFor
   };
 });

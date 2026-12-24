@@ -15,7 +15,7 @@ const noFlags = () => ({ L: { carrier: null }, R: { carrier: null } });
 /** Run a room's pending timer now (and cancel the real one, so it can't fire again later). */
 const fireTimer = (room) => { const t = room.timer; const fn = t._onTimeout; clearTimeout(t); fn.call(t); };
 
-test('field: split down the middle; flags at the back of each half, centred; jails on the side line', () => {
+test('field: split down the middle; flags at the back of each half, centred; jails in a back corner', () => {
   assert.equal(F.H, 1032, 'the long side (scrolled across on phones): 0.8 × 1290');
   assert.equal(F.MID, F.W / 2);
   for (const t of F.TEAMS) {
@@ -23,12 +23,13 @@ test('field: split down the middle; flags at the back of each half, centred; jai
     assert.equal(F.FLAG_HOME[t].y, F.H / 2, 'flag centred along the half');
     assert.ok(Math.abs(F.FLAG_HOME[t].x - F.MID) > F.MID * 0.8, 'flag near the back line');
     assert.equal(F.JAILS[t].length, 1, 'one jail per team');
-    for (const [i, j] of F.JAILS[t].entries()) {
+    for (const j of F.JAILS[t]) {
       assert.equal(F.sideOf(j.x + j.w / 2), t, 'jail on its own half');
       assert.equal(j.w, j.h, 'jail is square');
-      for (let k = 0; k < 6; k++) assert.ok(F.circleTouchesRect(F.jailSpot(t, k, i), 1, j), 'prisoners sit inside');
+      assert.ok(F.circleTouchesRect(F.jailSpot(t, 0), 1, j), 'the first prisoner stands inside');
     }
     assert.equal(F.JAILS[t][0].y, 0, 'against the side line');
+    assert.equal(F.JAILS[t][0].x, t === 'L' ? 0 : F.W - F.JAIL, 'and the back line');
     for (const spot of F.spawnSpots(t, 6)) {
       assert.equal(F.sideOf(spot.x), t);
       assert.ok(F.JAILS[t].every((j) => !F.circleTouchesRect(spot, F.R * 2, j)), 'nobody starts in or next to a jail');
@@ -81,7 +82,7 @@ test('tags: only in the other half, by an opponent standing in their own half', 
   const blue2 = { id: 'b', team: 'R', x: 200, y: 300, path: null };
   // Here it's Blue who is across the line, so Blue is the one who gets tagged.
   const r2 = F.simulate([red2, blue2], noFlags());
-  assert.deepEqual(r2.events.map((e) => [e.type, e.who, e.by]), [['tag', 'b', 'r']]);
+  assert.deepEqual(r2.events.map((e) => [e.type, e.who, e.by]), [['tag', 'b', 'r'], ['wipeout', undefined, undefined]]);
   assert.ok(!r2.players.find((p) => p.id === 'r').jailed, 'Red is safe on its own half');
 });
 
@@ -89,8 +90,8 @@ test('jail: a teammate touching the jail frees everyone in it; they respawn on t
   const jail = F.JAILS.R[0];
   const prisoner = { id: 'p', team: 'L', ...F.jailSpot('R', 0), jailed: true };
   const prisoner2 = { id: 'q', team: 'L', ...F.jailSpot('R', 1), jailed: true, path: [{ x: 1, y: 1 }, { x: 2, y: 2 }] };
-  const rescuer = { id: 'x', team: 'L', x: jail.x - 120, y: jail.y + jail.h / 2 };
-  rescuer.path = path(rescuer, [jail.x + 10, jail.y + jail.h / 2]);
+  const rescuer = { id: 'x', team: 'L', x: jail.x + 40, y: jail.y + jail.h + 100 };
+  rescuer.path = path(rescuer, [jail.x + 40, jail.y + jail.h]);
   const r = F.simulate([prisoner, prisoner2, rescuer], noFlags());
   const ev = r.events.find((e) => e.type === 'rescue');
   assert.deepEqual(ev.freed.sort(), ['p', 'q']);
@@ -99,6 +100,43 @@ test('jail: a teammate touching the jail frees everyone in it; they respawn on t
     assert.equal(p.jailed, false);
     assert.equal(F.sideOf(p.x), 'L', 'back on their own side');
   }
+});
+
+test('jail: prisoners link in a chain towards their side; touching any of them frees them all', () => {
+  for (const t of F.TEAMS) {
+    for (let k = 1; k < 11; k++) {
+      const a = F.jailSpot(t, k - 1);
+      const b = F.jailSpot(t, k);
+      if (k < 10) assert.equal(Math.hypot(a.x - b.x, a.y - b.y), F.R * 2, 'body to body');
+      assert.ok(Math.abs(b.x - F.MID) < Math.abs(a.x - F.MID), 'closer to the middle');
+      assert.equal(F.sideOf(b.x), t, 'never over the middle line');
+    }
+  }
+  const prisoners = [0, 1, 2, 3].map((k) => ({ id: `p${k}`, team: 'L', ...F.jailSpot('R', k), jailed: true }));
+  const last = prisoners[3];
+  const rescuer = { id: 'x', team: 'L', x: last.x - 100, y: last.y };
+  rescuer.path = path(rescuer, [last.x - 20, last.y]);
+  const r = F.simulate([...prisoners, rescuer], noFlags());
+  assert.equal(r.events[0].type, 'rescue');
+  assert.equal(r.events[0].freed.length, 4);
+  assert.equal(F.simulate([prisoners[0], rescuer], noFlags()).events.length, 0, 'a shorter chain doesn’t reach');
+
+  // A newly tagged player links on to the end.
+  const red = { id: 'r', team: 'L', x: 600, y: 400 };
+  red.path = path(red, [700, 400]);
+  const r2 = F.simulate([...prisoners, red, { id: 's', team: 'L', x: 100, y: 200 }, { id: 'b', team: 'R', x: 650, y: 400 }], noFlags());
+  const at = r2.players.find((p) => p.id === 'r');
+  assert.deepEqual([at.x, at.y, at.jailed], [F.jailSpot('R', 4).x, F.jailSpot('R', 4).y, true]);
+  assert.equal(r2.winner, null, 'one of them is still free');
+});
+
+test('wipeout: a whole team in jail means the other team wins', () => {
+  const red = { id: 'r', team: 'L', x: 600, y: 400 };
+  red.path = path(red, [700, 400]);
+  const r = F.simulate([{ id: 'p', team: 'L', ...F.jailSpot('R', 0), jailed: true }, red, { id: 'b', team: 'R', x: 650, y: 400 }], noFlags());
+  assert.equal(r.winner, 'R');
+  assert.equal(r.wipeout, true);
+  assert.deepEqual(r.events.map((e) => e.type), ['tag', 'wipeout']);
 });
 
 test('flag: grab it, a tag sends it home, carrying it into your half wins', () => {
@@ -122,9 +160,9 @@ test('flag: grab it, a tag sends it home, carrying it into your half wins', () =
   runner2.path = path(runner2, [home.x, home.y], [home.x - 200, home.y]);
   const guard = { id: 'g', team: 'R', x: home.x - 120, y: home.y - 10, path: null };
   const r2 = F.simulate([runner2, guard], noFlags());
-  assert.deepEqual(r2.events.map((e) => e.type), ['grab', 'drop', 'tag']);
+  assert.deepEqual(r2.events.map((e) => e.type), ['grab', 'drop', 'tag', 'wipeout']);
   assert.equal(r2.flags.R.carrier, null);
-  assert.equal(r2.winner, null);
+  assert.equal(r2.winner, 'R', 'their only player is in jail');
 });
 
 // ---------- room ----------
@@ -192,7 +230,7 @@ test('arms: a defender can reach out and tag, standing still or moving, only on 
   const arm = F.sanitizeArm({ x: blue.x, y: 0 }, blue); // straight up, towards the runner's line
   assert.ok(Math.abs(Math.hypot(arm.x - blue.x, arm.y - blue.y) - F.ARM_LEN) < 0.2, 'arm is ARM_LEN long');
   const r = F.simulate([run(), { ...blue, arm }], noFlags());
-  assert.deepEqual(r.events.map((e) => [e.type, e.who, e.by]), [['tag', 'r', 'b']]);
+  assert.deepEqual(r.events.slice(0, 1).map((e) => [e.type, e.who, e.by]), [['tag', 'r', 'b']]);
 
   // Arms pointing the wrong way don't help.
   const down = F.sanitizeArm({ x: blue.x, y: 800 }, blue);
@@ -206,7 +244,7 @@ test('arms: a defender can reach out and tag, standing still or moving, only on 
   const walker = { ...far, arm: farArm };
   walker.path = path(walker, [walker.x, 300]);
   assert.equal(F.simulate([run(), { ...far, path: walker.path }], noFlags()).events.length, 0, 'walking without arms: no tag');
-  assert.deepEqual(F.simulate([run(), walker], noFlags()).events.map((e) => [e.type, e.who]), [['tag', 'r']]);
+  assert.deepEqual(F.simulate([run(), walker], noFlags()).events.map((e) => e.type), ['tag', 'wipeout']);
 
   // Arms out on the other team's half do nothing: Blue is in Red's half here.
   const red = { id: 'r', team: 'L', x: 200, y: 250, path: null };
@@ -252,26 +290,52 @@ test('room: everyone locks in a path, then the turn plays; paths stay secret fro
   room.destroy();
 });
 
-test('room: jailed players can’t draw; a capture ends the game', () => {
+test('room: a capture is a point and starts a new round; first to 3 wins', () => {
   const { room, players } = setup();
   const [ann, bob] = players;
-  room.pos.set(ann.id, { ...F.jailSpot('R', 0), jailed: true });
-  assert.equal(room.setPath(ann, { stay: true }).ok, false);
-  // Only Bob can move, so his lock-in plays the turn.
-  const home = F.FLAG_HOME.L;
-  room.pos.set(bob.id, { x: home.x + 40, y: home.y });
-  assert.ok(room.setPath(bob, { path: [[home.x + 40, home.y], [home.x, home.y], [home.x + 200, home.y]] }).ok);
-  assert.equal(room.phase, 'playing');
-  fireTimer(room);
-  assert.equal(room.phase, 'planning', 'grabbed, not home yet');
-  const at = room.pos.get(bob.id);
-  assert.ok(room.setPath(bob, { path: [[at.x, at.y], [F.MID + 40, at.y]] }).ok);
-  assert.equal(room.phase, 'playing');
-  fireTimer(room);
+  const start = { ...room.pos.get(bob.id) };
+  for (let point = 1; point <= 3; point++) {
+    room.pos.set(bob.id, { x: F.MID - 40, y: 700, jailed: false });
+    room.flags.L.carrier = bob.id;
+    assert.ok(room.setPath(ann, { stay: true }).ok);
+    assert.ok(room.setPath(bob, { path: [[F.MID - 40, 700], [F.MID + 40, 700]] }).ok);
+    assert.equal(room.phase, 'playing');
+    assert.equal(room.score.R, point - 1, 'no spoilers while the turn plays');
+    fireTimer(room);
+    assert.deepEqual(room.hostView().score, { L: 0, R: point });
+    if (point < 3) {
+      assert.equal(room.phase, 'planning');
+      assert.deepEqual(room.pos.get(bob.id), start, 'back to the starting spots');
+      assert.equal(room.flags.L.carrier, null, 'flag back home');
+    }
+  }
   assert.equal(room.phase, 'end');
   assert.equal(room.winner, 'R');
   assert.equal(room.hostView().winEvent.who, bob.id);
-  assert.equal(room.stats.get(bob.id).grabs, 1);
+  assert.ok(room.backToLobby());
+  assert.deepEqual(room.score, { L: 0, R: 0 });
+  room.destroy();
+});
+
+test('room: jailed players can’t draw; a whole team in jail ends the game at once', () => {
+  const room = new Room('TEST', () => {});
+  const [ann, bob, cat] = ['ann', 'bob', 'cat'].map((n) => {
+    const { player } = room.join(n);
+    room.attach(player, `sock-${n}`);
+    return player;
+  });
+  assert.ok(room.start());
+  room.pos.set(ann.id, { ...F.jailSpot('R', 0), jailed: true });
+  assert.equal(room.setPath(ann, { stay: true }).ok, false);
+  room.pos.set(cat.id, { x: 600, y: 700, jailed: false });
+  room.pos.set(bob.id, { x: 660, y: 700, jailed: false });
+  assert.ok(room.setPath(bob, { stay: true }).ok);
+  assert.ok(room.setPath(cat, { path: [[600, 700], [700, 700]] }).ok);
+  fireTimer(room);
+  assert.equal(room.phase, 'end');
+  assert.equal(room.winner, 'R');
+  assert.equal(room.hostView().winEvent.type, 'wipeout');
+  assert.deepEqual(room.score, { L: 0, R: 0 });
   room.destroy();
 });
 

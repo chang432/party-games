@@ -140,16 +140,6 @@ window.CtfField = (() => {
         ctx.strokeStyle = COLORS[team];
         ctx.lineWidth = 5;
         ctx.strokeRect(j.x + 2.5, j.y + 2.5, j.w - 5, j.h - 5);
-        // Label above the jail, or below it when the jail is against the top edge of the view.
-        const half = (orient ? j.w : j.h) / 2;
-        const below = toView(j.x + j.w / 2, j.y + j.h / 2)[1] - half < 20;
-        upright(j.x + j.w / 2, j.y + j.h / 2, () => {
-          ctx.fillStyle = 'rgba(255,255,255,0.55)';
-          ctx.font = '900 12px ui-rounded, system-ui, sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = below ? 'top' : 'bottom';
-          ctx.fillText('JAIL', 0, below ? half + 4 : -half - 4);
-        });
       }
     }
 
@@ -163,6 +153,40 @@ window.CtfField = (() => {
           ctx.lineTo(x, j.y + j.h - 5);
           ctx.stroke();
         }
+        // Label at the back of the jail, clear of the prisoners at the front.
+        upright(team === 'L' ? j.x + 24 : j.x + j.w - 24, j.y + j.h / 2, () => {
+          ctx.font = '900 15px ui-rounded, system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.lineWidth = 5;
+          ctx.strokeStyle = '#1b0f3b';
+          ctx.strokeText('JAIL', 0, 0);
+          ctx.fillStyle = '#fff8ec';
+          ctx.fillText('JAIL', 0, 0);
+        });
+      }
+    }
+
+    /** Prisoners stand body to body in a chain out of the jail: a link where each pair touches. */
+    function drawChains(players, positions) {
+      for (const team of F.TEAMS) {
+        const chain = players.filter((p) => p.team === team).map((p) => positions.get(p.id))
+          .filter((at) => at?.jailed).sort((a, b) => a.x - b.x);
+        ctx.save();
+        ctx.lineCap = 'round';
+        for (let i = 1; i < chain.length; i++) {
+          const x = (chain[i - 1].x + chain[i].x) / 2;
+          const y = chain[i].y;
+          for (const [style, width] of [['#1b0f3b', 8], ['#d9dce6', 4]]) {
+            ctx.strokeStyle = style;
+            ctx.lineWidth = width;
+            ctx.beginPath();
+            ctx.moveTo(x - 3, y);
+            ctx.lineTo(x + 3, y);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
       }
     }
 
@@ -366,6 +390,7 @@ window.CtfField = (() => {
         drawPlayer(p, at.x, at.y, { me: p.id === base?.meId, locked: base?.showLocks && p.locked, faded: !p.connected && !at.jailed });
       }
       drawJailBars();
+      drawChains(players, positions);
       for (const p of order) {
         const at = positions.get(p.id);
         if (at && !at.jailed) drawName(p, at.x, at.y);
@@ -429,6 +454,7 @@ window.CtfField = (() => {
             else if (e.type === 'grab') drawPopup(`${nameOf(e.who)} HAS THE FLAG!`, pos.x, pos.y, age, '#ffb627');
             else if (e.type === 'drop') drawPopup('FLAG DROPPED', pos.x, pos.y - 26, age, '#fff8ec');
             else if (e.type === 'win') drawPopup('CAPTURED!', pos.x, pos.y, age, '#ffb627');
+            else if (e.type === 'wipeout') drawPopup('WHOLE TEAM JAILED!', F.W / 2, F.H / 2, age, COLORS[e.team]);
           }
         }
       });

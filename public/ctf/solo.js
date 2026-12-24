@@ -23,8 +23,8 @@
     onWarn: (text) => hint(text, true)
   });
 
-  function newGame() {
-    clearTimeout(after);
+  /** Everyone on their starting spot (a new game, or a new round after a capture). */
+  function freshPlayers() {
     const players = [];
     for (const team of F.TEAMS) {
       F.spawnSpots(team, PER_TEAM).forEach((spot, i) => {
@@ -34,7 +34,13 @@
         });
       });
     }
-    g = { turn: 1, players, flags: { L: { carrier: null }, R: { carrier: null } }, moves: {}, step: null, phase: 'planning', winner: null, replay: null };
+    return players;
+  }
+  const freshFlags = () => ({ L: { carrier: null }, R: { carrier: null } });
+
+  function newGame() {
+    clearTimeout(after);
+    g = { turn: 1, score: { L: 0, R: 0 }, wipeout: false, players: freshPlayers(), flags: freshFlags(), moves: {}, step: null, phase: 'planning', winner: null, replay: null };
     nextStep();
   }
 
@@ -84,11 +90,15 @@
     const ms = REVEAL_MS + ((result.frames.length - 1) / result.fps) * 1000 + AFTER_MS;
     after = setTimeout(() => {
       g.replay = null;
-      if (result.winner) {
+      const w = result.winner;
+      if (w && !result.wipeout) g.score[w] += 1;
+      if (w && (result.wipeout || g.score[w] >= F.WIN_POINTS)) {
+        g.wipeout = result.wipeout;
         g.winner = result.winner;
         g.phase = 'end';
         render();
       } else {
+        if (w) { g.players = freshPlayers(); g.flags = freshFlags(); }
         g.turn += 1;
         g.moves = {};
         g.phase = 'planning';
@@ -149,7 +159,7 @@
     const cur = g.phase === 'planning' && g.step ? player(g.step) : null;
     return h('header', { class: 'phone-top' },
       h('span', { class: 'chip', style: { '--c': cur ? TEAMS[cur.team].color : '#7bf1a8' } }, cur ? `${cur.name}’s move` : 'Solo practice'),
-      h('span', { class: 'muted', text: g.phase === 'end' ? '' : `Turn ${g.turn}` }),
+      h('span', { class: 'muted', text: `${g.score.L} – ${g.score.R}${g.phase === 'end' ? '' : ` · Turn ${g.turn}`}` }),
       h('button', { class: 'btn ghost ctf-solo-restart', text: 'Restart', onclick: newGame })
     );
   }
@@ -170,7 +180,8 @@
     const t = TEAMS[g.winner];
     return h('main', { class: 'screen enter' },
       h('div', { class: 'big-emoji', text: '🏆' }),
-      h('h2', { class: 'center', text: `${t.name} captured the flag in ${g.turn} turn${g.turn === 1 ? '' : 's'}!` }),
+      h('h2', { class: 'center', text: `${t.name} wins ${g.score.L} – ${g.score.R}!` }),
+      h('p', { class: 'center muted', text: g.wipeout ? 'The whole other team was in jail.' : `First to ${F.WIN_POINTS}, in ${g.turn} turns.` }),
       h('button', { class: 'btn block', text: 'Play again', onclick: newGame }),
       h('a', { class: 'btn ghost block', href: '/ctf', text: 'Back to Capture The Flag' })
     );

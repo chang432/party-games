@@ -4,7 +4,7 @@
 
    The field is two phones wide and one phone tall, split down the middle:
    Red (L) owns the left half, Blue (R) the right. Each flag sits at the bottom of its half,
-   and each team's jail is a small square on the outer edge of its half. */
+   and each team's jail is a small square in the back corner of its half. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.CTF = factory();
@@ -22,6 +22,8 @@
   const MAX_POINTS = 240;
   const START_SLOP = R * 3; // a drawn path must start this close to your player
   const ARM_LEN = 70; // how far a player can stick their arms out (from their centre)
+
+  const WIN_POINTS = 3; // a capture is a point; first team to this many wins
 
   const TEAMS = ['L', 'R'];
   const other = (t) => (t === 'L' ? 'R' : 'L');
@@ -47,12 +49,11 @@
   /** Is this point inside either team's safe zone? */
   const isSafe = (p) => inRect(p, SAFE.L) || inRect(p, SAFE.R);
 
-  // A team's jail is on its own half (prisoners there are from the other team), against one
-  // side line, halfway between the back line and the middle. One jail per team; it's a list so
-  // the rest of the code works with any number (a tagged player goes to the emptiest one).
+  // A team's jail is on its own half (prisoners there are from the other team), in one
+  // corner at the back, as far from the middle line as it goes.
   const JAILS = {
-    L: [{ x: MID / 2 - JAIL / 2, y: 0, w: JAIL, h: JAIL }],
-    R: [{ x: MID + MID / 2 - JAIL / 2, y: 0, w: JAIL, h: JAIL }]
+    L: [{ x: 0, y: 0, w: JAIL, h: JAIL }],
+    R: [{ x: W - JAIL, y: 0, w: JAIL, h: JAIL }]
   };
 
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -82,14 +83,16 @@
     return spots;
   }
 
-  /** Where the k-th prisoner sits inside a jail. */
-  function jailSpot(jailTeam, k, i = 0) {
-    // Two rows of three (6 fit without overlapping); any more squeeze in between.
-    const j = JAILS[jailTeam][i];
-    const slot = k % 3;
-    const row = Math.floor(k / 3) % 2;
-    const extra = Math.floor(k / 6) % 2;
-    return { x: j.x + (j.w * (slot * 2 + 1)) / 6, y: j.y + j.h * ((row ? 0.72 : 0.28) + (extra ? 0.22 : 0)) };
+  /**
+   * Where the k-th prisoner stands. The first is inside the jail, against the edge facing the
+   * middle; each one after that links on, body to body, in a chain towards their own half.
+   */
+  function jailSpot(jailTeam, k) {
+    const j = JAILS[jailTeam][0];
+    const dir = jailTeam === 'L' ? 1 : -1; // from the back line towards the middle
+    const front = dir > 0 ? j.x + j.w : j.x;
+    const depth = Math.min(Math.abs(MID - front) - R, R * (2 * k - 1)); // never past the middle line
+    return { x: front + dir * depth, y: j.y + j.h / 2 };
   }
 
   const pathLength = (pts) => {
@@ -209,11 +212,13 @@
    *     half is out: they go to that team's jail, and drop any flag they carried (it goes home).
    *     A defender with their arms out also tags anyone touching the arm (moving or not).
    *     Nobody can be tagged inside a safe zone (the rectangle around each flag).
-   *   - Rescue: touching the other team's jail frees every teammate in it; they respawn on
-   *     their own side.
+   *   - Rescue: touching the other team's jail, or any teammate in the chain leading out of it
+   *     (see jailSpot), frees every jailed teammate; they respawn on their own side.
    *   - Grab: touching the other team's flag picks it up.
-   *   - Win: carrying the other team's flag back into your own half.
-   * Returns { fps, ids, frames, events, players, flags, winner }.
+   *   - Capture: carrying the other team's flag back into your own half (a point; ends the turn).
+   *   - Wipeout: once a whole team is in jail, the other team wins the game outright.
+   * Returns { fps, ids, frames, events, players, flags, winner, wipeout }, where winner is the
+   * team that captured or wiped the others out this turn (or null).
    */
   function simulate(players, flagsIn) {
     const ps = players.map((p) => {
@@ -231,6 +236,7 @@
     const frames = [];
     const events = [];
     let winner = null;
+    let wipeout = false;
     const step = SPEED / FPS;
     const maxLen = Math.max(0, ...ps.map((p) => p.len));
     const ticks = Math.ceil(maxLen / step);
@@ -245,18 +251,9 @@
         f: { L: flags.L.carrier, R: flags.R.carrier }
       });
     };
-    const jailCount = (jailTeam, i) =>
-      ps.filter((p) => p.jailed && p.team === other(jailTeam) && circleTouchesRect(p, 1, JAILS[jailTeam][i])).length;
     const sendToJail = (p) => {
       const jailTeam = other(p.team);
-      // The emptiest jail (there's one per team); on a tie, the nearer one.
-      const counts = JAILS[jailTeam].map((_, i) => jailCount(jailTeam, i));
-      const near = JAILS[jailTeam].map((j) => Math.hypot(p.x - (j.x + j.w / 2), p.y - (j.y + j.h / 2)));
-      let i = 0;
-      for (let k = 1; k < counts.length; k++) {
-        if (counts[k] < counts[i] || (counts[k] === counts[i] && near[k] < near[i])) i = k;
-      }
-      const spot = jailSpot(jailTeam, counts[i], i);
+      const spot = jailSpot(jailTeam, ps.filter((q) => q.jailed && q.team === p.team).length);
       p.jailed = true;
       p.path = null;
       p.x = spot.x;
@@ -294,17 +291,26 @@
         events.push({ frame: t, type: 'tag', who: p.id, by: by.id });
       }
 
-      // Rescues: touching a jail frees the teammates in that jail.
+      // Rescues: touching the jail, or anyone in the chain out of it, frees every teammate.
       for (const p of ps) {
         if (p.jailed) continue;
-        for (const jail of JAILS[other(p.team)]) {
-          if (!circleTouchesRect(p, R, jail)) continue;
-          const freed = ps.filter((q) => q.jailed && q.team === p.team && circleTouchesRect(q, 1, jail));
-          if (!freed.length) continue;
-          const spots = spawnSpots(p.team, freed.length);
-          freed.forEach((q, i) => { q.jailed = false; q.x = spots[i].x; q.y = spots[i].y; q.path = null; });
-          events.push({ frame: t, type: 'rescue', by: p.id, freed: freed.map((q) => q.id) });
-        }
+        const freed = ps.filter((q) => q.jailed && q.team === p.team);
+        if (!freed.length) continue;
+        const touching = JAILS[other(p.team)].some((jail) => circleTouchesRect(p, R, jail)) || freed.some((q) => dist(p, q) < R * 2);
+        if (!touching) continue;
+        const spots = spawnSpots(p.team, freed.length);
+        freed.forEach((q, i) => { q.jailed = false; q.x = spots[i].x; q.y = spots[i].y; q.path = null; });
+        events.push({ frame: t, type: 'rescue', by: p.id, freed: freed.map((q) => q.id) });
+      }
+
+      // Wipeout: a whole team in jail loses the game on the spot.
+      const out = TEAMS.find((team) => ps.some((p) => p.team === team) && ps.every((p) => p.team !== team || p.jailed));
+      if (out) {
+        winner = other(out);
+        wipeout = true;
+        events.push({ frame: t, type: 'wipeout', team: winner });
+        snap();
+        break;
       }
 
       // Grabs
@@ -318,7 +324,7 @@
         }
       }
 
-      // Win: a carrier made it home.
+      // Capture: a carrier made it home.
       for (const team of TEAMS) {
         const c = flags[team].carrier && byId.get(flags[team].carrier);
         if (c && sideOf(c.x) === c.team) {
@@ -335,6 +341,7 @@
       frames,
       events,
       winner,
+      wipeout,
       players: ps.map((p) => ({ id: p.id, x: p.x, y: p.y, jailed: p.jailed })),
       flags,
       flagPos: { L: flagPos('L'), R: flagPos('R') }
@@ -342,7 +349,7 @@
   }
 
   return {
-    W, H, MID, R, FLAG_R, JAIL, MAX_PATH, SPEED, FPS, START_SLOP, MIN_STEP, ARM_LEN,
+    W, H, MID, R, FLAG_R, JAIL, MAX_PATH, SPEED, FPS, WIN_POINTS, START_SLOP, MIN_STEP, ARM_LEN,
     TEAMS, FLAG_HOME, JAILS, SAFE, isSafe, inRect, other, sideOf, spawnSpots, jailSpot, pathLength, sanitizePath, sanitizeArm, segDist, pointAt, simulate,
     circleTouchesRect
   };

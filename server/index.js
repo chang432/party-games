@@ -14,13 +14,9 @@ const GAMES = {
   sketchy: require('./games/sketchy/game').Room,
   soccer: require('./games/soccer/game').Room,
   pong: require('./games/pong/game').Room,
-  wheel: require('./games/wheel/game').Room,
-  firstlast: require('./games/firstlast/game').Room,
   ctf: require('./games/ctf/game').Room,
   flipcup: require('./games/flipcup/game').Room,
   bowfight: require('./games/bowfight/game').Room,
-  pingpong: require('./games/pingpong/game').Room,
-  skeeball: require('./games/skeeball/game').Room,
   fishing: require('./games/fishing/game').Room
 };
 
@@ -177,7 +173,7 @@ function createServer() {
       reply(cb, { ok: Boolean(room?.updateSettings(payload)) });
     });
 
-    // Game-specific controls from the host screen or the VIP (e.g. spinning the wheel on the TV).
+    // Game-specific controls from the host screen or the VIP.
     socket.on('game:action', (payload, cb) => {
       const room = canControl();
       const result = room?.controlAction(payload, socket.data.role === 'host');

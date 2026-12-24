@@ -234,7 +234,9 @@
     return h('header', { class: 'phone-top' },
       h('span', { class: 'chip', style: { '--c': myTeam(s).color } }, s.me.vip ? '★ ' : '', s.me.name),
       s.phase === 'planning' && h('span', { class: 'timer', 'data-timer': '' }),
-      s.phase !== 'lobby' && h('span', { class: 'muted', text: s.phase === 'end' ? '' : `Turn ${s.turn}` })
+      s.phase !== 'lobby' && h('span', { class: 'muted', title: `First to ${s.winPoints}` },
+        h('b', { style: { color: s.teams.L.color }, text: s.score.L }), ' – ', h('b', { style: { color: s.teams.R.color }, text: s.score.R }),
+        s.phase === 'end' ? '' : ` · Turn ${s.turn}`)
     );
   }
 
@@ -290,7 +292,7 @@
   function controls(s) {
     if (s.me.jailed) {
       return h('div', { id: 'ctf-controls', class: 'ctf-controls' },
-        h('div', { class: 'ctf-hint warn', text: '🔒 You’re in jail! A teammate has to touch the jail to free you.' }));
+        h('div', { class: 'ctf-hint warn', text: '🔒 You’re in jail! A teammate has to touch the jail, or anyone in the chain, to free you.' }));
     }
     if (s.me.locked) {
       const team = s.players.filter((p) => p.team === s.me.team && !p.jailed && p.connected);
@@ -351,6 +353,7 @@
     return screen(
       h('div', { class: 'big-emoji', text: won ? '🏆' : '🚩' }),
       h('h2', { class: 'center', text: won ? 'Your team wins!' : `${s.teams[s.winner].name} wins` }),
+      s.winEvent?.type === 'wipeout' && h('p', { class: 'center muted', text: won ? 'You put their whole team in jail!' : 'Your whole team was in jail.' }),
       st && h('div', { class: 'mini-board' },
         h('div', null, h('span', { text: 'Tags' }), h('span', { text: st.tags })),
         h('div', null, h('span', { text: 'Rescues' }), h('span', { text: st.rescues })),

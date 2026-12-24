@@ -41,7 +41,11 @@
     return h('header', { class: 'host-top' },
       h('h1', { class: 'logo small ctf-logo', text: 'Capture The Flag' }),
       (s.phase === 'planning' || s.phase === 'playing') && h('div', { class: 'ctf-turn-line' },
-        h('span', { class: 'muted', text: `Turn ${s.turn}` }),
+        h('div', { class: 'sc-scorebar', style: { fontSize: '1.2em' } },
+          h('span', { style: { color: s.teams.L.color }, text: s.teams.L.name }),
+          h('span', { class: 'sc-score', text: `${s.score.L} – ${s.score.R}` }),
+          h('span', { style: { color: s.teams.R.color }, text: s.teams.R.name })),
+        h('span', { class: 'muted', text: `First to ${s.winPoints} · Turn ${s.turn}` }),
         s.phase === 'planning' && h('span', { class: 'timer', 'data-timer': '' })),
       s.phase !== 'lobby' && h('div', { class: 'code-pill', text: `${joinHost()}  ·  ${s.code}` })
     );
@@ -115,7 +119,13 @@
     return h('div', { style: { display: 'contents' } },
       h('div', { class: 'crown', text: '🚩' }),
       h('p', { class: 'headline', style: { color: team.color }, text: `${team.name} wins!` }),
-      who && h('p', { class: 'subline', text: `${who.name} carried the flag home on turn ${s.turn}.` }),
+      h('p', { class: 'sc-scorebar' },
+        h('span', { style: { color: s.teams.L.color }, text: s.teams.L.name }),
+        h('span', { class: 'sc-score', text: `${s.score.L} – ${s.score.R}` }),
+        h('span', { style: { color: s.teams.R.color }, text: s.teams.R.name })),
+      s.winEvent?.type === 'wipeout'
+        ? h('p', { class: 'subline', text: `The whole ${s.teams[s.winner === 'L' ? 'R' : 'L'].name} team was in jail on turn ${s.turn}.` })
+        : who && h('p', { class: 'subline', text: `${who.name} carried the last flag home on turn ${s.turn}.` }),
       h('table', { class: 'ctf-stats' },
         h('tr', null, ['', 'Tags', 'Rescues', 'Flag grabs', 'Times jailed'].map((t) => h('th', { text: t }))),
         ranked.map((p) => h('tr', { style: { '--c': s.teams[p.team].color } },

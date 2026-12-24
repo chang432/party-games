@@ -29,24 +29,6 @@
       emoji: '🏓'
     },
     {
-      slug: 'wheel',
-      name: 'Wheel of Truth or Dare',
-      tagline: 'Everyone writes 2 truths and 2 dares, and they all go on one big wheel. Take turns spinning: whatever it lands on is yours, then it comes off the wheel.',
-      players: '2–12 players',
-      length: '15–40 min',
-      color: '#c77dff',
-      emoji: '🎡'
-    },
-    {
-      slug: 'firstlast',
-      name: 'First and Last',
-      tagline: 'Everyone writes a “first person to ___ gives out a drink” and a “last person to ___ takes a drink”. They go round one phone at a time: read it out, race, tap Next.',
-      players: '2–12 players',
-      length: '10–30 min',
-      color: '#ffb627',
-      emoji: '🍻'
-    },
-    {
       slug: 'flipcup',
       name: 'Flip Cup',
       tagline: 'Red vs Blue relay. Flick up on your phone to flip the cup face down, 3 times, then tag your next teammate. Same spot, same wind. First team through wins.',
@@ -67,29 +49,11 @@
     {
       slug: 'ctf',
       name: 'Capture The Flag',
-      tagline: 'Red vs Blue, top down. Draw your path on your phone, then everyone moves at once. Get tagged on their side and you’re in jail. Bring their flag home to win.',
+      tagline: 'Red vs Blue, top down. Draw your path on your phone, then everyone moves at once. Get tagged on their side and you’re in jail. Bring their flag home for a point: first to 3, or jail their whole team.',
       players: '2–12 players',
       length: '10–20 min',
       color: '#7bf1a8',
       emoji: '🚩'
-    },
-    {
-      slug: 'pingpong',
-      name: 'Ping Pong',
-      tagline: '1 v 1 table tennis, live. Hold your phone like a paddle and swing it when the ball reaches you. Timing aims it, swing speed powers it. Alone? Play the CPU.',
-      players: '1–2 players',
-      length: '3–8 min',
-      color: '#4cc9f0',
-      emoji: '🏓'
-    },
-    {
-      slug: 'skeeball',
-      name: 'Skee-Ball',
-      tagline: 'One arcade lane on the TV and everyone rolling at once. Swing your phone underhand like a bowling ball. 9 balls each: land the 50s, chase the 100s.',
-      players: '1–12 players',
-      length: '2–4 min',
-      color: '#ffd23f',
-      emoji: '🎳'
     },
     {
       slug: 'fishing',

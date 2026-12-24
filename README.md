@@ -6,11 +6,7 @@ Phone-controlled party games for up to 12 players. One screen (TV or laptop) hos
 - **Turn-Based Soccer**: two teams of pucks and a ball. Everyone aims on their phone, then all the moves play out at once.
 - **Beer Pong**: Red vs Blue throw ping-pong balls at one waste basket against the clock, with new wind every throw.
 - **Flip Cup**: Red vs Blue relay race: flick on your phone (swipe, or jerk the phone up) to flip the cup face down 3 times, then the next teammate goes. Same spot in the order, same wind.
-- **Wheel of Truth or Dare**: everyone writes 2 truths and 2 dares, then takes turns spinning one big wheel of them on the TV.
-- **First and Last**: everyone fills in a "first person to ___ gets to give out a drink" and a "last person to ___ has to take a drink", then they go round one phone at a time.
-- **Capture The Flag**: Red vs Blue, top down. Draw your path on your phone, everyone moves at once, and whoever brings the other team's flag home wins.
-- **Ping Pong**: 1 v 1 table tennis, live. Swing your phone like a paddle when the ball reaches you. Alone? Play the CPU.
-- **Skee-Ball**: one 3D arcade lane on the TV and everyone rolling at once. Swing your phone underhand like a bowling ball. 9 balls each, most points wins.
+- **Capture The Flag**: Red vs Blue, top down. Draw your path on your phone, everyone moves at once, and bringing the other team's flag home scores. First to 3, or jail their whole team.
 - **Fishing**: everyone drops a hook into the same sea at once and steers it down with ◀ ▶. The first fish you touch bites and you reel up, keeping anything else you hit on the way. Sharks snap your line (you lose the lot); jellyfish sting you still for a second; starfish give a shield that takes one hit; a treasure chest on the sea floor is worth +35. Smaller and deeper fish are rarer, from Useless (worth nothing) to Godlike.
 - **Bow Fight**: Red vs Blue archers with a mountain in between. Each turn, walk or line up a shot on your phone (your team sees your arc), then every move and arrow happens at once. Last team standing wins.
 
@@ -43,33 +39,17 @@ Each player writes 2 prompts but may draw up to 3 times, so once nobody has an u
 
 The physics is in `server/games/soccer/physics.js`. It runs on the server and is deterministic, and the TV and phones replay the recorded frames.
 
-## Wheel of Truth or Dare
-
-1. Open **Wheel of Truth or Dare** from the menu (or `/wheel/host`). 2–12 players.
-2. **Writing:** each player writes **2 truths and 2 dares** on their phone. There's no time limit, and you can tap **Edit mine** until everyone is done. Nobody sees who wrote what. If someone is stuck or has left, the TV (or the ★ VIP) can **start the wheel without them** once at least 2 players are done.
-3. **Spinning:** players take turns in a random order. On your turn, tap **SPIN** on your phone, or tap the wheel or the Spin button on the TV. The wheel spins and slows to a stop on one entry. Every slice is the same size, and the server picks the entry uniformly at random (`crypto.randomInt`), so every entry on the wheel has an equal chance.
-4. The entry shows on the TV and on every phone. When you're done, tap **Done** on your phone (or **Next player** on the TV). The entry comes off the wheel and it's the next player's turn.
-5. The game ends when the wheel is empty. **Play again** goes back to the lobby.
-
-## First and Last
-
-1. Open **First and Last** from the menu (or `/firstlast/host`). 2–12 players.
-2. **Writing:** each player fills in two blanks on their phone: **"First person to ___ gets to give out a drink"** and **"Last person to ___ has to take a drink"**. There's no time limit, and you can tap **Edit mine** until everyone is done. Nobody sees who wrote what. If someone is stuck or has left, the TV (or the ★ VIP) can **start without them** once at least 2 players are done.
-3. **Reading:** all the prompts are shuffled together. One at a time, a prompt appears on one player's phone only, with no timer. That player reads it out, everyone races, and once it's settled they tap **Next**. The next prompt goes to the next player (a fixed random order, skipping anyone who has disconnected). You're only handed your own prompt if nothing else is left.
-4. The TV shows who has the prompt, whether it's a First or a Last, and how many are left, but not the prompt itself. The TV (or the VIP) can skip to the next prompt. If the reader's phone drops, they get 10 seconds to come back before their prompt goes back in the pile and the next player is up.
-5. The game ends when every prompt has been read. **Play again** goes back to the lobby.
-
 ## Capture The Flag
 
 1. Open **Capture The Flag** from the menu (or `/ctf/host`). Players pick **Red** or **Blue** on their phone; the TV can shuffle teams. 2–12 players, at least one per team.
-2. **The field** is top down and split down the middle. Red owns one half and Blue the other. Each team's **flag** sits at the back of its half, centred: on your phone, yours is at the bottom middle and theirs is at the top middle. Each team has **one jail**, against a side line of its half. A dashed **SAFE** rectangle surrounds each flag. Everyone starts in a line across the middle of their half. A flag is more than one turn's move from the middle, so a capture takes at least two turns.
+2. **The field** is top down and split down the middle. Red owns one half and Blue the other. Each team's **flag** sits at the back of its half, centred: on your phone, yours is at the bottom middle and theirs is at the top middle. Each team has **one jail**, in a back corner of its half. A dashed **SAFE** rectangle surrounds each flag. Everyone starts in a line across the middle of their half. A flag is more than one turn's move from the middle, so a capture takes at least two turns.
 3. **Each turn (45 s):** draw a path for your circle on your phone, starting on your circle (the one with the white ring). Paths can bend and curve however you like, and everyone gets the same length; the bar fills as you draw. Tap **Lock in**, or **Stay put** to not move. You see your teammates' paths and arms live while they draw them (dashed and faint), and solid once they lock in, so you can plan together. The other team and the TV never see them. Tap **✏️** (top right of the field) to sketch on the field for your teammates, in your own colour, even after you've locked in. While drawing, the pencil becomes **✕** to go back, and **🧽 Clear** wipes your team's sketches. Each turn starts with a clean board. When everyone who can move has locked in (or time runs out), the TV shows all the paths, then **everyone moves at the same time, at the same speed**.
 4. **Tags:** once you cross the middle line, any opponent standing in their own half who touches you sends you to **their jail**. On your own half you're safe.
    - **Safe zones:** nobody inside the rectangle around either flag can be tagged, even if they touch an opponent there. You can be tagged again once you step out, including on the way home with their flag.
    - **Only the other team can go into a team's safe zone.** Defenders can't stand guard over their own flag: a path drawn into your own zone stops at its edge (your phone tells you why), and the turn stops you there too.
    - **🙌 Arms out:** you can stick your arms out, whether you move or stay put. Switch to **🙌 Arms out**, drag in any direction to aim, then lock in (switch back to **🏃 Move** to draw a path as well). The arm is a line 70 units long (just over two body-widths) from your centre. It keeps pointing the same way and travels with you along your path. For the whole turn, any opponent on your half who touches it is tagged, just like touching you. Arms only work on your own half. **Arms in** takes them back.
-5. **Jailbreak:** a tagged player goes to the other team's jail. If a teammate touches the jail, everyone from your team in it respawns on your side. Jailed players can't draw a path.
-6. **Winning:** touch the other team's flag to pick it up, then carry it back across the middle into your half. If you're tagged while carrying it, the flag goes back home.
+5. **Jailbreak:** a tagged player goes to the other team's jail. Prisoners link body to body in a **chain** out of the jail, towards their own side, so the more there are the closer it reaches. If a teammate touches the jail or anyone in the chain, everyone from your team in it respawns on your side. Jailed players can't draw a path.
+6. **Winning:** touch the other team's flag to pick it up, then carry it back across the middle into your half for **1 point**. Everyone then goes back to their starting spots, out of jail, for a new round. **First to 3 points wins.** If a **whole team is in jail** at once, the other team wins the game on the spot, whatever the score. If you're tagged while carrying it, the flag goes back home.
 7. The end screen shows each player's tags, rescues, flag grabs and times jailed.
 
 **On phones** the field is turned so **your team is at the bottom** and the other team is at the top. It fills the screen's height and is wider than the phone, so drag the **bar under the field** to scroll across the map. It scrolls to your circle at the start of each turn. **While a turn plays, every phone zooms out to show the whole map**, then zooms back in for the next turn. The TV shows the whole map turned the same way, long side across the screen, with Red's half at the bottom and Blue's at the top.
@@ -180,26 +160,18 @@ server/room.js               BaseRoom shared by every game: codes, joining/recon
 server/games/sketchy/        Sketchy rules (lobby → writing → choosing → drawing → turnEnd → … → end), stroke relay + words
 server/games/soccer/         Turn-Based Soccer rules (lobby → kickoff → planning ⇄ playing → goal → … → end) + puck physics
 server/games/pong/           Beer Pong rules (lobby → countdown → playing → buzzer → end) + throw physics
-server/games/wheel/          Wheel of Truth or Dare rules (lobby → writing → turn → spinning → result → … → end)
-server/games/firstlast/      First and Last rules (lobby → writing → reading → … → end)
 server/games/ctf/            Capture The Flag rules (lobby → planning ⇄ playing → … → end); the simulation is in public/ctf/field.js
 server/games/flipcup/        Flip Cup rules (lobby → [picking] → countdown → playing → end); the physics is in public/flipcup/physics.js
-server/games/pingpong/       Ping Pong rules (lobby → playing (serve → flight → … → point) → end), hit timing and the CPU
-server/games/skeeball/       Skee-Ball rules (lobby → countdown → playing → end); the physics is in public/skeeball/physics.js
 server/games/fishing/        Fishing rules (lobby → cast → fishing → results → … → end) and the live 20 Hz loop; the sea is in public/fishing/sea.js
 public/index.html            Games menu (games are listed in public/js/menu.js)
-public/sketchy/, soccer/, pong/, wheel/, firstlast/, ctf/, flipcup/, pingpong/, skeeball/, fishing/
+public/sketchy/, soccer/, pong/, ctf/, flipcup/, bowfight/, fishing/
                              Each game's landing page, host screen and phone controller (plain JS, no build step);
                              sketchy/canvas.js renders strokes and captures touch drawing;
                              soccer/pitch.js draws the pitch (landscape on TV, rotated on phones) and plays replays;
                              pong/scene.js draws the side-view room, flying balls, wind streaks and aim arrow;
-                             wheel/wheel.js draws the wheel and animates each spin onto the slice the server picked;
                              ctf/field.js (field + rules, also used by the server), ctf/draw.js (canvas + turn playback),
                              ctf/planner.js (phone scroller, path/arm drawing) and ctf/solo.js (one-phone practice);
                              flipcup/physics.js (flick simulation, also used by the server), flipcup/scene.js (table + cup) and flipcup/motion.js (motion flips);
-                             pingpong/table.js (table, ball flight + sounds, TV and phone views) and pingpong/swing.js (motion swings);
-                             skeeball/physics.js (lane, board and throw paths, also used by the server), skeeball/scene.js (the TV's 3D view)
-                             and skeeball/throw.js (motion throws);
                              fishing/sea.js (fish, rarities and hook rules, also used by the server) and fishing/draw.js (the sea, TV and phone)
 public/css, js/              Styles and DOM helpers shared by every game
 test/                        Unit + end-to-end tests that play full games with simulated players
@@ -226,32 +198,6 @@ Game state lives in memory, so restarting the container (including during a depl
 8. **Winning:** the last team with anyone standing wins. If the last archers on both teams go down in the same turn, it's a draw. The end screen shows each player's hits, headshots, knockouts, damage and steps walked.
 
 The terrain, the rules and the turn simulation live in `public/bowfight/world.js`, which both the server (it runs the turn) and the screens (they draw the map and play the turn back) load. Maps come from a seed, so only the seed is sent to the screens. `public/bowfight/mockup.html` is the original single-player mockup, kept for tuning.
-
-## Ping Pong
-
-1. Open **Ping Pong** from the menu (or `/pingpong/host`). 1 v 1: the first two players to join play each other. If only one person joins, they play the **CPU**.
-2. **Swing your phone like a paddle.** Your phone shows the table with your end at the bottom. When the ball comes at you, a **hit zone** lights up green near your end: swing while it's green. Your phone buzzes when the ball bounces on your side (on phones that can vibrate), so you can keep your eyes on the TV.
-   - **Timing aims the shot:** swing early and it goes one way, late and it goes the other. Right in the middle is "Perfect!" and goes back down the middle.
-   - **Swing speed is power:** a harder swing sends a faster ball, which is harder for the other player to time. Rallies also speed up the longer they go.
-   - **Too early** (before the zone): your paddle locks for a moment, so flailing doesn't work. Don't swing at all and the ball goes past you: their point.
-   - After each swing your phone shows how it went, e.g. "Perfect! · power 104%".
-3. **Serving:** the server swings to serve (or it goes by itself after 10 s). Serve changes every 2 points, and every point at 6–6. First to **7**, win by 2.
-4. **Motion needs HTTPS.** On iPhone, tap **📱 Turn on motion swings** once. Android needs no tap. Without motion (plain `http://`, or a computer), tap the big **🏓 SWING** button or press the space bar.
-
-The server decides every hit: a swing counts when it reaches the server inside the window around the ball's arrival (380 ms early to 260 ms late). The swing detector is in `public/pingpong/swing.js`: `IDEAL_PEAK` sets what counts as a 100% swing, and `START` how hard a movement has to be to count as a swing at all.
-
-## Skee-Ball
-
-1. Open **Skee-Ball** from the menu (or `/skeeball/host`). 1–12 players. Everyone plays at once, on one lane.
-2. **The TV** shows a skee-ball machine in 3D, as if you're standing at the foul line: the wooden lane, the ramp, and the target board with rings for **10** (the gutter along the bottom), **20, 30, 40, 50** (the centre), plus two **100** pockets in the top corners. Every ball rolls in its player's colour, and a "+40 NAME" pops up beside the board when it drops. The scoreboard beside it shows totals and balls left.
-3. **On your phone**, set your **aim** with the slider (a little lane: drag the ball left or right; it remembers your aim). Then **throw**: hold the phone flat in your palm, screen up, and swing your arm back and then forward, underhand, like bowling (keep hold of the phone!). The faster the swing, the harder the roll. Without motion (plain `http://` or a computer), **swipe up** on the pad instead.
-   - **Power** decides how far up the board it lands. 100% is a 50; a bit soft or hard is a 40 or 30. Much too soft drops into the 10s. Too hard hits the net and drops into the 10s too.
-   - **The 100s** need a hard throw (about 156–160%) aimed far to one side.
-   - Your phone shows the power of each throw, and its score once the ball drops on the TV.
-4. **9 balls each**, one at a time (about a second between throws), within a **2-minute** shot clock. When everyone's out of balls (or time's up and the last balls have dropped), the highest total wins.
-5. **Motion needs HTTPS.** On iPhone, tap **📱 Turn on motion throws** once. Android needs no tap.
-
-The lane, the board and every throw's path are in `public/skeeball/physics.js`. The server scores each throw with it, and the TV animates the same path, so they always agree. The throw detector is `public/skeeball/throw.js`: `IDEAL_PEAK` sets what counts as a 100% throw, and `START` how hard a swing has to be to count.
 
 ## Fishing
 

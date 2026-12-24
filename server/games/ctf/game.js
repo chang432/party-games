@@ -3,8 +3,10 @@
 // Capture The Flag: Red (left half) vs Blue (right half), top down. Every turn each player
 // draws a path for their circle on their phone; once everyone has locked in (or time runs out)
 // all the paths play out at once, at the same speed. Cross into the other half and an
-// opponent can tag you into their jail; a teammate touching that jail frees everyone in it.
-// Grab the other team's flag and carry it back into your half to win.
+// opponent can tag you into their jail; a teammate touching that jail (or
+// the chain of prisoners out of it) frees everyone in it. Carry the other team's flag back into
+// your half for a point, then everyone starts a new round. First to 3 points wins, or at once
+// if the whole other team is in jail.
 //
 // lobby → planning ⇄ playing → … → end
 // The rules and the field live in public/ctf/field.js (shared with the screens).
@@ -38,6 +40,7 @@ class Room extends BaseRoom {
 
   resetGame() {
     this.turn = 0;
+    this.score = { L: 0, R: 0 }; // captures
     this.pos = new Map(); // id → { x, y, jailed }
     this.flags = { L: { carrier: null }, R: { carrier: null } };
     this.paths = new Map(); // locked-in paths this turn
@@ -89,13 +92,19 @@ class Room extends BaseRoom {
     if (!this.prepareStart()) return false;
     this.clearTimer();
     this.resetGame();
+    this.resetField();
+    this.beginPlanning();
+    return true;
+  }
+
+  /** Start of a round: everyone out of jail and on their starting spot, both flags home. */
+  resetField() {
+    this.flags = { L: { carrier: null }, R: { carrier: null } };
     for (const team of F.TEAMS) {
       const ids = this.list.filter((p) => p.team === team).map((p) => p.id);
       const spots = F.spawnSpots(team, ids.length);
       ids.forEach((id, i) => { this.pos.set(id, { ...spots[i], jailed: false }); this.statsFor(id); });
     }
-    this.beginPlanning();
-    return true;
   }
 
   backToLobby() {
@@ -279,8 +288,16 @@ class Room extends BaseRoom {
     };
     this.phase = 'playing';
     const ms = REVEAL_MS + ((result.frames.length - 1) / result.fps) * 1000 + AFTER_MS;
-    this.setTimer(dur(ms), () => (result.winner ? this.endGame(result.winner) : this.beginPlanning()));
+    this.setTimer(dur(ms), () => this.finishTurn(result));
     this.broadcast();
+  }
+
+  /** Once the turn has played out on screen: score a capture, then a new round or the end. */
+  finishTurn({ winner, wipeout }) {
+    if (winner && !wipeout) this.score[winner] += 1;
+    if (winner && (wipeout || this.score[winner] >= F.WIN_POINTS)) return this.endGame(winner);
+    if (winner) this.resetField();
+    this.beginPlanning();
   }
 
   endGame(team) {
@@ -318,6 +335,8 @@ class Room extends BaseRoom {
       canStart: this.canStart,
       teams: TEAMS,
       turn: this.turn,
+      score: this.score,
+      winPoints: F.WIN_POINTS,
       players: this.playersView().map((p) => {
         const pl = this.players.get(p.id);
         const at = this.pos.get(p.id);
@@ -334,7 +353,7 @@ class Room extends BaseRoom {
       flags: { L: this.flags.L.carrier, R: this.flags.R.carrier },
       replay: this.phase === 'playing' ? this.replay : null,
       winner: this.winner,
-      winEvent: this.phase === 'end' ? this.events.find((e) => e.type === 'win') ?? null : null
+      winEvent: this.phase === 'end' ? this.events.find((e) => e.type === 'win' || e.type === 'wipeout') ?? null : null
     };
   }
 

@@ -236,7 +236,7 @@ test('the room tells the screens which starfish are gone, and ticks carry the sh
   room.destroy();
 });
 
-test('the treasure chest: one on the sea floor, +10 to the first hook that touches it, lost if the line snaps', () => {
+test('the treasure chest: one on the sea floor, +50 to the first hook that touches it, lost if the line snaps', () => {
   for (let seed = 1; seed <= 50; seed++) {
     const chests = S.makeCritters(seed).filter((c) => c.kind === 'chest');
     assert.equal(chests.length, 1);
@@ -261,6 +261,7 @@ test('the treasure chest: one on the sea floor, +10 to the first hook that touch
   const r = room.lastRound.find((q) => q.id === ann.id);
   assert.equal(r.treasure, true);
   assert.equal(r.points, S.CHEST_POINTS);
+  assert.equal(S.CHEST_POINTS, 50);
   assert.equal(r.bottomed, false, 'it grabbed the chest before touching the floor');
   assert.deepEqual(room.hostView().pickups.map((p) => [p.kind, p.by]), [['chest', ann.id]]);
   room.destroy();

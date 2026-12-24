@@ -240,8 +240,9 @@ test('a drawer who drops gets a grace period before their turn is skipped', asyn
   await new Promise((r) => setTimeout(r, 150)); // longer than the scaled grace period
   assert.equal(room.phase, 'drawing', 'still their turn');
 
+  room.nextTurn = () => {}; // stay on turnEnd: at test speed it's over in 60 ms, before a slow machine gets to look
   room.detach(drawer, 'sock-new');
-  await new Promise((r) => setTimeout(r, 150));
+  for (let i = 0; i < 200 && room.phase === 'drawing'; i++) await new Promise((r) => setTimeout(r, 10));
   assert.equal(room.phase, 'turnEnd');
   assert.equal(room.lastTurn.reason, 'drawer-left');
   room.destroy();

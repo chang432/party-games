@@ -3,6 +3,7 @@
 Phone-controlled party games for up to 12 players. One screen (TV or laptop) hosts, and everyone else joins on their phone by scanning a QR code or typing a 4-letter room code at `/play`. The site opens on a games menu.
 
 - **Sketchy**: everyone writes 2 things to draw, then players take turns drawing one on their phone, live on the big screen, while everyone else races to guess it.
+- **Picture Codenames**: Red vs Blue and a board of 25 words. Each team's artist can see which words are theirs, but can only draw one clue a turn, with limited ink. Teammates vote on words. Find all yours first, and don't touch the bomb.
 - **Turn-Based Soccer**: two teams of pucks and a ball. Everyone aims on their phone, then all the moves play out at once.
 - **Beer Pong**: Red vs Blue throw ping-pong balls at one waste basket against the clock, with new wind every throw.
 - **Flip Cup**: Red vs Blue relay race: flick on your phone (swipe, or jerk the phone up) to flip the cup face down 3 times, then the next teammate goes. Same spot in the order, same wind.
@@ -38,6 +39,26 @@ Each player writes 2 prompts but may draw up to 3 times, so once nobody has an u
 5. **Full time:** the TV shows awards (Golden Boot, Marathon Runner, Bulldozer, Ball Magnet, Punching Bag, Wrong Way) and a stats table for each player: goals, ball touches, hits dealt, hits taken, distance run and boosts used. Each phone shows that player's own stats and awards.
 
 The physics is in `server/games/soccer/physics.js`. It runs on the server and is deterministic, and the TV and phones replay the recorded frames.
+
+## Picture Codenames
+
+1. Open **Picture Codenames** from the menu (or `/codenames/host`). Players pick **Red** or **Blue** on their phone, and one player per team can tap **🎨 I'll draw** to be the artist (otherwise it's the first player on the team). The TV can shuffle teams and set the ink. 4–12 players, at least two per team.
+2. **The board** is 25 words. Secretly, 9 belong to the team that goes first, 8 to the other team, 7 to nobody and 1 is the **💣 bomb**. Only the two artists see whose is whose, on their phones.
+3. **The clue:** the artist draws one picture on their phone, live on the TV, and picks how many words it's for. No letters or numbers! Ink is limited: the tank empties as you draw, each new line costs a little extra, and **Undo** takes a line off the picture but doesn't give its ink back. Ink can be Low (1500), Normal (2500) or High (4000); one line straight across the canvas is 1000.
+4. **Guessing:** the artist's teammates tap a word to point at it (everyone sees who's pointing where) and **Lock in** to vote. Once **more than half** the team's guessers have locked in the same word, it's turned over.
+   - Your team's word: keep going, up to the clue's number **plus one**.
+   - Nobody's word or the other team's: the turn ends (and the other team keeps theirs).
+   - The bomb: your team loses on the spot.
+   - Guessers can also vote to **stop** and keep what they have.
+5. **Winning:** the first team with all its words found wins. The end screen shows the whole key. Playing again deals new words and passes the drawing on to the next player in each team.
+
+**Testing mode:** to try the game alone, turn on **🧪 Testing mode** in the lobby (on the TV or the ★ player's phone) and start with a single phone. That player is everybody in turn: Red's artist, Red's guesser, Blue's artist, Blue's guesser, and so on (Blue may go first). One vote turns a card, and wins don't count. It stays on for the room until you turn it off.
+
+There's no time limit. If a turn gets stuck (say someone's phone died), **Skip turn** on the TV passes it to the other team.
+
+Earlier clues stay on the TV, so you can use a leftover guess on an old one. If an artist drops out during their turn, a teammate can take over the drawing (as long as someone's left to guess).
+
+The words are in `server/games/codenames/words.js`. The ink amounts and board split are at the top of `server/games/codenames/game.js`.
 
 ## Capture The Flag
 
@@ -159,15 +180,16 @@ Push to `main` (or run the workflow manually from the Actions tab). Then open `h
 server/index.js              Express + Socket.IO server, game registry, /play routing, QR codes, housekeeping
 server/room.js               BaseRoom shared by every game: codes, joining/reconnecting, VIP, timers
 server/games/sketchy/        Sketchy rules (lobby → writing → choosing → drawing → turnEnd → … → end), stroke relay + words
+server/games/codenames/      Picture Codenames rules (lobby → drawing → guessing → turnEnd → … → end), ink limits + words
 server/games/soccer/         Turn-Based Soccer rules (lobby → kickoff → planning ⇄ playing → goal → … → end) + puck physics
 server/games/pong/           Beer Pong rules (lobby → countdown → playing → buzzer → end) + throw physics
 server/games/ctf/            Capture The Flag rules (lobby → planning ⇄ playing → … → end); the simulation is in public/ctf/field.js
 server/games/flipcup/        Flip Cup rules (lobby → [picking] → countdown → playing → end); the physics is in public/flipcup/physics.js
 server/games/fishing/        Fishing rules (lobby → cast → fishing → results → … → end) and the live 20 Hz loop; the sea is in public/fishing/sea.js
 public/index.html            Games menu (games are listed in public/js/menu.js)
-public/sketchy/, soccer/, pong/, ctf/, flipcup/, bowfight/, fishing/
+public/sketchy/, codenames/, soccer/, pong/, ctf/, flipcup/, bowfight/, fishing/
                              Each game's landing page, host screen and phone controller (plain JS, no build step);
-                             sketchy/canvas.js renders strokes and captures touch drawing;
+                             sketchy/canvas.js renders strokes and captures touch drawing (Picture Codenames uses it too);
                              soccer/pitch.js draws the pitch (landscape on TV, rotated on phones) and plays replays;
                              pong/scene.js draws the side-view room, flying balls, wind streaks and aim arrow;
                              ctf/field.js (field + rules, also used by the server), ctf/draw.js (canvas + turn playback),

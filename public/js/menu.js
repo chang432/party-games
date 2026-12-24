@@ -11,6 +11,15 @@
       emoji: '🎨'
     },
     {
+      slug: 'codenames',
+      name: 'Picture Codenames',
+      tagline: 'Red vs Blue and 25 words. Your artist knows which are yours, but can only draw one clue a turn, and the ink runs out. Find all your words first, and don’t touch the bomb.',
+      players: '4–12 players',
+      length: '10–20 min',
+      color: '#b388ff',
+      emoji: '🕵️'
+    },
+    {
       slug: 'soccer',
       name: 'Turn-Based Soccer',
       tagline: 'Two teams of pucks and a ball. Everyone aims on their phone, then all the moves play out at once. First to 3 goals.',

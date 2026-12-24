@@ -11,6 +11,7 @@ const { makeCode } = require('./room');
 
 // Every game: its Room class lives in server/games/<slug>/game.js, its pages in public/<slug>/.
 const GAMES = {
+  codenames: require('./games/codenames/game').Room,
   sketchy: require('./games/sketchy/game').Room,
   soccer: require('./games/soccer/game').Room,
   pong: require('./games/pong/game').Room,

@@ -1,4 +1,4 @@
-/* Sketchy canvas: renders drawing ops (shared by TV and phones) and captures strokes on the drawer's phone.
+/* Sketchy canvas (also used by Picture Codenames): renders drawing ops (shared by TV and phones) and captures strokes on the drawer's phone.
    An op is { s: strokeId, c: colour, w: width, p: [x0, y0, x1, y1, …] } on a 1000 × 750 grid. */
 (() => {
   const GRID_W = 1000;
@@ -72,9 +72,11 @@
   /**
    * Lets the drawer draw on `sketch`. getTool() → { c, w }; send(ops) ships batches to the server;
    * isEnabled() is checked on every touch (the same canvas is reused when you're guessing).
+   * spend(length) is optional, for limited ink: called with 0 as a stroke starts and then with each
+   * bit of line, it returns how much of it can be drawn (0 to 1; at a stroke's start, 0 refuses it).
    * Strokes render locally right away; they're sent in small batches every ~40 ms.
    */
-  function enableDrawing(sketch, { getTool, send, isEnabled }) {
+  function enableDrawing(sketch, { getTool, send, isEnabled, spend = () => 1 }) {
     const canvas = sketch.canvas;
     let seq = Math.floor(Math.random() * 1e6) * 100;
     let cur = null; // { s, c, w, pts: [...], sent: number of points already sent }
@@ -118,6 +120,7 @@
     canvas.addEventListener('pointerdown', (e) => {
       if (!isEnabled()) return;
       e.preventDefault();
+      if (!spend(0)) return;
       canvas.setPointerCapture(e.pointerId);
       const tool = getTool();
       const [x, y] = toGrid(e);
@@ -129,12 +132,18 @@
     canvas.addEventListener('pointermove', (e) => {
       if (!cur) return;
       e.preventDefault();
-      const [x, y] = toGrid(e);
+      let [x, y] = toGrid(e);
       const lx = cur.pts.at(-2);
       const ly = cur.pts.at(-1);
       if (Math.abs(x - lx) + Math.abs(y - ly) < 2) return;
+      const part = spend(Math.hypot(x - lx, y - ly));
+      if (part < 1) {
+        x = Math.round(lx + (x - lx) * part);
+        y = Math.round(ly + (y - ly) * part);
+      }
       sketch.drawOp({ c: cur.c, w: cur.w, p: [lx, ly, x, y] });
       cur.pts.push(x, y);
+      if (part < 1) end(); // out of ink
     });
 
     const end = () => {

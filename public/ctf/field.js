@@ -25,6 +25,9 @@
 
   const WIN_POINTS = 3; // a capture is a point; first team to this many wins
 
+  const BOOST = 1.5; // a speed boost: this many times as fast, and as far, for one turn
+  const maxPath = (boosted) => MAX_PATH * (boosted ? BOOST : 1);
+
   const TEAMS = ['L', 'R'];
   const other = (t) => (t === 'L' ? 'R' : 'L');
   /** Which half a point is in. */
@@ -36,6 +39,12 @@
   const FLAG_HOME = {
     L: { x: FLAG_DEPTH, y: H / 2 },
     R: { x: W - FLAG_DEPTH, y: H / 2 }
+  };
+  // One speed boost lies on each half, on the far side from the jail. Anyone can pick up either.
+  const BOOST_R = 14;
+  const BOOST_SPOT = {
+    L: { x: MID / 2, y: H - 130 },
+    R: { x: W - MID / 2, y: H - 130 }
   };
   // Safe zones: a rectangle around each flag. Nobody inside one can be tagged, and only the
   // other team may go in (defenders can't stand guard over their own flag).
@@ -103,11 +112,11 @@
 
   /**
    * Clean up a drawn path: it starts at `from`, stays on the field, drops tiny steps and is cut
-   * off once it reaches MAX_PATH. With `team`, it also stops at the edge of that team's own
+   * off once it reaches `max` (see maxPath). With `team`, it also stops at the edge of that team's own
    * safe zone (the returned array then has blocked = true). Returns [{x, y}, …] (first
    * point = from), or null if the drawing doesn't start near the player.
    */
-  function sanitizePath(raw, from, team) {
+  function sanitizePath(raw, from, team, max = MAX_PATH) {
     const own = team ? SAFE[team] : null;
     let blocked = false;
     if (!Array.isArray(raw)) return null;
@@ -141,10 +150,10 @@
           }
         }
       }
-      if (len + d >= MAX_PATH) {
-        const t = (MAX_PATH - len) / d;
+      if (len + d >= max) {
+        const t = (max - len) / d;
         pts.push({ x: last.x + (q.x - last.x) * t, y: last.y + (q.y - last.y) * t });
-        len = MAX_PATH;
+        len = max;
         break;
       }
       if (d > 0.5) {
@@ -205,8 +214,10 @@
   /**
    * Play one turn. Everyone moves along their path at the same speed, at the same time.
    *   players: [{ id, team, x, y, jailed, path, arm }]   (path from sanitizePath, or null to stay put;
-   *            arm from sanitizeArm; it moves with the player)
+   *            arm from sanitizeArm; it moves with the player), plus
+   *            boost (holding a speed boost) and boosting (using one this turn)
    *   flags:   { L: { carrier: id | null }, R: { … } }   (the flag a team defends)
+   *   boosts:  { L: true, R: true }   (which halves still have their speed boost lying there)
    * Rules, checked every tick:
    *   - Tag: a player in the other team's half who touches an opponent standing in their own
    *     half is out: they go to that team's jail, and drop any flag they carried (it goes home).
@@ -215,31 +226,31 @@
    *   - Rescue: touching the other team's jail, or any teammate in the chain leading out of it
    *     (see jailSpot), frees every jailed teammate; they respawn on their own side.
    *   - Grab: touching the other team's flag picks it up.
+   *   - Boost: touching a speed boost picks it up, to use on a later turn (one at a time).
    *   - Capture: carrying the other team's flag back into your own half (a point; ends the turn).
    *   - Wipeout: once a whole team is in jail, the other team wins the game outright.
-   * Returns { fps, ids, frames, events, players, flags, winner, wipeout }, where winner is the
+   * Returns { fps, ids, frames, events, players, flags, boosts, winner, wipeout }, where winner is the
    * team that captured or wiped the others out this turn (or null).
    */
-  function simulate(players, flagsIn) {
+  function simulate(players, flagsIn, boostsIn) {
     const ps = players.map((p) => {
       const path = !p.jailed && p.path && p.path.length > 1 ? p.path : null;
       // The arm is kept as an offset from the player, so it travels with them.
       const arm = !p.jailed && p.arm && Number.isFinite(p.arm.x) && Number.isFinite(p.arm.y) ? { dx: p.arm.x - p.x, dy: p.arm.y - p.y } : null;
-      return { id: p.id, team: p.team, x: p.x, y: p.y, jailed: Boolean(p.jailed), path, arm, len: path ? pathLength(path) : 0, d: 0 };
+      return { id: p.id, team: p.team, x: p.x, y: p.y, jailed: Boolean(p.jailed), boost: Boolean(p.boost), step: (SPEED / FPS) * (p.boosting ? BOOST : 1), path, arm, len: path ? pathLength(path) : 0, d: 0 };
     });
     const flags = {
       L: { carrier: flagsIn?.L?.carrier ?? null },
       R: { carrier: flagsIn?.R?.carrier ?? null }
     };
+    const boosts = { L: Boolean(boostsIn?.L), R: Boolean(boostsIn?.R) };
     const byId = new Map(ps.map((p) => [p.id, p]));
     const ids = ps.map((p) => p.id);
     const frames = [];
     const events = [];
     let winner = null;
     let wipeout = false;
-    const step = SPEED / FPS;
-    const maxLen = Math.max(0, ...ps.map((p) => p.len));
-    const ticks = Math.ceil(maxLen / step);
+    const ticks = Math.max(0, ...ps.map((p) => Math.ceil(p.len / p.step)));
 
     const flagPos = (team) => {
       const c = flags[team].carrier && byId.get(flags[team].carrier);
@@ -247,8 +258,9 @@
     };
     const snap = () => {
       frames.push({
-        p: ps.map((p) => [Math.round(p.x), Math.round(p.y), p.jailed ? 1 : 0]),
-        f: { L: flags.L.carrier, R: flags.R.carrier }
+        p: ps.map((p) => [Math.round(p.x), Math.round(p.y), p.jailed ? 1 : 0, p.boost ? 1 : 0]),
+        f: { L: flags.L.carrier, R: flags.R.carrier },
+        b: { ...boosts }
       });
     };
     const sendToJail = (p) => {
@@ -264,7 +276,7 @@
     for (let t = 1; t <= ticks && !winner; t++) {
       for (const p of ps) {
         if (p.jailed || !p.path || p.d >= p.len) continue;
-        const d = Math.min(p.len, p.d + step);
+        const d = Math.min(p.len, p.d + p.step);
         const at = pointAt(p.path, d);
         // Your own safe zone is off limits: stop at its edge.
         if (inRect(at, SAFE[p.team])) { p.d = p.len; continue; }
@@ -324,6 +336,16 @@
         }
       }
 
+      // Speed boosts lying on the field
+      for (const side of TEAMS) {
+        if (!boosts[side]) continue;
+        const taker = ps.find((p) => !p.jailed && !p.boost && dist(p, BOOST_SPOT[side]) < R + BOOST_R);
+        if (!taker) continue;
+        boosts[side] = false;
+        taker.boost = true;
+        events.push({ frame: t, type: 'boost', who: taker.id, side });
+      }
+
       // Capture: a carrier made it home.
       for (const team of TEAMS) {
         const c = flags[team].carrier && byId.get(flags[team].carrier);
@@ -342,14 +364,15 @@
       events,
       winner,
       wipeout,
-      players: ps.map((p) => ({ id: p.id, x: p.x, y: p.y, jailed: p.jailed })),
+      players: ps.map((p) => ({ id: p.id, x: p.x, y: p.y, jailed: p.jailed, boost: p.boost })),
       flags,
+      boosts,
       flagPos: { L: flagPos('L'), R: flagPos('R') }
     };
   }
 
   return {
-    W, H, MID, R, FLAG_R, JAIL, MAX_PATH, SPEED, FPS, WIN_POINTS, START_SLOP, MIN_STEP, ARM_LEN,
+    W, H, MID, R, FLAG_R, JAIL, MAX_PATH, SPEED, FPS, WIN_POINTS, BOOST, BOOST_R, BOOST_SPOT, maxPath, START_SLOP, MIN_STEP, ARM_LEN,
     TEAMS, FLAG_HOME, JAILS, SAFE, isSafe, inRect, other, sideOf, spawnSpots, jailSpot, pathLength, sanitizePath, sanitizeArm, segDist, pointAt, simulate,
     circleTouchesRect
   };

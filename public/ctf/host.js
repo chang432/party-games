@@ -41,7 +41,7 @@
     return h('header', { class: 'host-top' },
       h('h1', { class: 'logo small ctf-logo', text: 'Capture The Flag' }),
       (s.phase === 'planning' || s.phase === 'playing') && h('div', { class: 'ctf-turn-line' },
-        h('div', { class: 'sc-scorebar', style: { fontSize: '1.2em' } },
+        h('div', { class: 'sc-scorebar' },
           h('span', { style: { color: s.teams.L.color }, text: s.teams.L.name }),
           h('span', { class: 'sc-score', text: `${s.score.L} – ${s.score.R}` }),
           h('span', { style: { color: s.teams.R.color }, text: s.teams.R.name })),
@@ -98,7 +98,7 @@
         h('span', { class: 'ctf-roster-name', text: p.name }),
         h('span', {
           class: 'ctf-roster-status',
-          text: flagTaken === p.id ? '🚩' : p.jailed ? '🔒' : s.phase === 'planning' ? (p.locked ? '✓' : '…') : ''
+          text: `${p.boost ? '⚡ ' : ''}${flagTaken === p.id ? '🚩' : p.jailed ? '🔒' : s.phase === 'planning' ? (p.locked ? '✓' : '…') : ''}`
         }))),
       h('div', { class: 'ctf-roster-foot muted', text: `${members.filter((p) => p.jailed).length} in jail` })
     );
@@ -153,7 +153,7 @@
     if (s.phase === 'planning') before = { players: s.players, flags: s.flags };
     if (isStage) {
       // Landscape TV: the map's long side runs across the screen, Red's half at the bottom.
-      field.set({ players: s.players, flags: s.flags, meId: null, paths: [], showLocks: s.phase === 'planning', orient: 'L' });
+      field.set({ players: s.players, flags: s.flags, boosts: s.boosts, meId: null, paths: [], showLocks: s.phase === 'planning', orient: 'L' });
       if (s.phase === 'playing') field.play(s.replay);
     }
     const key = [s.code, s.phase === 'lobby' ? 'lobby' : isStage ? 'stage' : s.phase].join(':');

@@ -655,6 +655,11 @@ button, input, textarea { font: inherit; }
 .ctf-controls { display: flex; flex-direction: column; gap: 0.6rem; }
 .ctf-hint { text-align: center; font-weight: 800; color: var(--muted); min-height: 1.3em; }
 .ctf-hint.warn { color: var(--accent); }
+.ctf-modes { display: flex; gap: 0.5rem; }
+.ctf-mode { flex: 1; font: inherit; font-weight: 900; font-size: 0.95rem; padding: 0.5em 0.4em; border-radius: 999px; border: 2px solid transparent; background: rgba(255,255,255,0.1); color: var(--ink); cursor: pointer; }
+.ctf-mode.on { background: var(--card); color: var(--card-ink); }
+.ctf-boost { border-color: #ffe14d; }
+.ctf-boost.on { background: #ffe14d; }
 .ctf-meter { position: relative; height: 1.9rem; border-radius: 999px; background: rgba(255,255,255,0.1); overflow: hidden; }
 .ctf-meter-fill { position: absolute; inset: 0 auto 0 0; background: var(--c); opacity: 0.85; transition: width 0.1s; }
 .ctf-meter span { position: relative; display: block; text-align: center; line-height: 1.9rem; font-weight: 900; font-size: 0.95rem; }

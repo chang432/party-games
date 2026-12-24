@@ -30,17 +30,18 @@
       F.spawnSpots(team, PER_TEAM).forEach((spot, i) => {
         players.push({
           id: `${team}${i + 1}`, name: `${TEAMS[team].name.toUpperCase()} ${i + 1}`, label: String(i + 1),
-          team, x: spot.x, y: spot.y, jailed: false, connected: true
+          team, x: spot.x, y: spot.y, jailed: false, boost: false, connected: true
         });
       });
     }
     return players;
   }
+  const freshBoosts = () => ({ L: true, R: true });
   const freshFlags = () => ({ L: { carrier: null }, R: { carrier: null } });
 
   function newGame() {
     clearTimeout(after);
-    g = { turn: 1, score: { L: 0, R: 0 }, wipeout: false, players: freshPlayers(), flags: freshFlags(), moves: {}, step: null, phase: 'planning', winner: null, replay: null };
+    g = { turn: 1, score: { L: 0, R: 0 }, wipeout: false, players: freshPlayers(), flags: freshFlags(), boosts: freshBoosts(), moves: {}, step: null, phase: 'planning', winner: null, replay: null };
     nextStep();
   }
 
@@ -62,19 +63,20 @@
     const arm = payload.arm ? F.sanitizeArm(payload.arm, p) : null;
     let move = { path: null, arm };
     if (!payload.stay) {
-      const path = F.sanitizePath(payload.path, p, p.team);
+      const path = F.sanitizePath(payload.path, p, p.team, F.maxPath(payload.boost && p.boost));
       if (!path || path.length < 2) return hint('Draw a longer path.', true);
-      move = { path, arm };
+      move = { path, arm, boosting: Boolean(payload.boost && p.boost) };
     }
     g.moves[p.id] = move;
     nextStep();
   }
 
   function playTurn() {
-    const ps = g.players.map((p) => ({ ...p, path: g.moves[p.id]?.path ?? null, arm: g.moves[p.id]?.arm ?? null }));
-    const result = F.simulate(ps, g.flags);
-    for (const r of result.players) Object.assign(player(r.id), { x: Math.round(r.x), y: Math.round(r.y), jailed: r.jailed });
+    const ps = g.players.map((p) => ({ ...p, path: g.moves[p.id]?.path ?? null, arm: g.moves[p.id]?.arm ?? null, boosting: Boolean(g.moves[p.id]?.boosting), boost: p.boost && !g.moves[p.id]?.boosting }));
+    const result = F.simulate(ps, g.flags, g.boosts);
+    for (const r of result.players) Object.assign(player(r.id), { x: Math.round(r.x), y: Math.round(r.y), jailed: r.jailed, boost: r.boost });
     g.flags = result.flags;
+    g.boosts = result.boosts;
     g.replay = {
       id: `solo-${++replaySeq}`,
       fps: result.fps,
@@ -83,6 +85,7 @@
       events: result.events,
       paths: ps.filter((p) => p.path && p.path.length > 1).map((p) => ({ id: p.id, pts: p.path.map((q) => [q.x, q.y]) })),
       arms: ps.filter((p) => p.arm && !p.jailed).map((p) => ({ id: p.id, from: [p.x, p.y], to: [p.arm.x, p.arm.y] })),
+      boosting: ps.filter((p) => p.boosting).map((p) => p.id),
       reveal: REVEAL_MS
     };
     g.phase = 'playing';
@@ -98,7 +101,7 @@
         g.phase = 'end';
         render();
       } else {
-        if (w) { g.players = freshPlayers(); g.flags = freshFlags(); }
+        if (w) { g.players = freshPlayers(); g.flags = freshFlags(); g.boosts = freshBoosts(); }
         g.turn += 1;
         g.moves = {};
         g.phase = 'planning';
@@ -127,6 +130,8 @@
     field.set({
       players: g.players,
       flags: flagView(),
+      boosts: g.boosts,
+      boosting: cur && planner.boost ? [cur.id] : [],
       meId: cur?.id ?? null,
       paths: cur ? mates.filter(([, m]) => m.path).map(([id, m]) => ({ id, pts: m.path.map((q) => [q.x, q.y]), style: { dashed: true, alpha: 0.75 } })) : [],
       arms: cur ? mates.filter(([, m]) => m.arm).map(([id, m]) => ({ id, from: [player(id).x, player(id).y], to: [m.arm.x, m.arm.y], style: { dashed: true, alpha: 0.75 } })) : [],

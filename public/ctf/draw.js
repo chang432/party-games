@@ -190,6 +190,30 @@ window.CtfField = (() => {
       }
     }
 
+    function drawBolt(size) {
+      ctx.beginPath();
+      [[0.15, -1], [-0.6, 0.15], [-0.05, 0.15], [-0.15, 1], [0.6, -0.2], [0.05, -0.2]]
+        .forEach(([x, y], i) => (i ? ctx.lineTo(x * size, y * size) : ctx.moveTo(x * size, y * size)));
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    /** A speed boost lying on the field, or (small) the badge of a player holding one. */
+    function drawBoost(x, y, r) {
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffe14d';
+      ctx.fill();
+      ctx.lineWidth = r / 5;
+      ctx.strokeStyle = '#1b0f3b';
+      ctx.stroke();
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.fillStyle = '#1b0f3b';
+      drawBolt(r * 0.7);
+      ctx.restore();
+    }
+
     function drawFlag(team, x, y, carried) {
       upright(x, y, () => drawFlagShape(team, carried));
     }
@@ -257,8 +281,14 @@ window.CtfField = (() => {
       upright(x, y, () => drawPlayerShape(p, opts));
     }
 
-    function drawPlayerShape(p, { me = false, locked = false, faded = false } = {}) {
+    function drawPlayerShape(p, { me = false, locked = false, faded = false, boost = false, boosting = false } = {}) {
       ctx.globalAlpha = faded ? 0.45 : 1;
+      if (boosting) {
+        ctx.beginPath();
+        ctx.arc(0, 0, F.R + 7, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255, 225, 77, 0.75)';
+        ctx.fill();
+      }
       ctx.beginPath();
       ctx.arc(0, 3, F.R, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(0,0,0,0.3)';
@@ -275,6 +305,7 @@ window.CtfField = (() => {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(p.label ?? (p.name || '?')[0], 0, 1);
+      if (boost) drawBoost(-F.R * 0.85, -F.R * 0.85, 8);
       if (locked) {
         ctx.beginPath();
         ctx.arc(F.R * 0.85, -F.R * 0.85, 8, 0, Math.PI * 2);
@@ -380,6 +411,10 @@ window.CtfField = (() => {
         const pl = players.find((p) => p.id === path.id);
         if (pl) drawPath(path.pts, pl.team, path.style);
       }
+      for (const side of F.TEAMS) {
+        const at = F.BOOST_SPOT[side];
+        if (extra.boosts?.[side]) upright(at.x, at.y, () => drawBoost(0, 0, F.BOOST_R));
+      }
       for (const team of F.TEAMS) {
         if (!carriers[team]) drawFlag(team, F.FLAG_HOME[team].x, F.FLAG_HOME[team].y, false);
       }
@@ -387,7 +422,7 @@ window.CtfField = (() => {
       for (const p of order) {
         const at = positions.get(p.id);
         if (!at) continue;
-        drawPlayer(p, at.x, at.y, { me: p.id === base?.meId, locked: base?.showLocks && p.locked, faded: !p.connected && !at.jailed });
+        drawPlayer(p, at.x, at.y, { me: p.id === base?.meId, locked: base?.showLocks && p.locked, faded: !p.connected && !at.jailed, boost: at.boost, boosting: !at.jailed && extra.boosting?.includes(p.id) });
       }
       drawJailBars();
       drawChains(players, positions);
@@ -404,7 +439,7 @@ window.CtfField = (() => {
 
     function staticPositions() {
       const m = new Map();
-      for (const p of base?.players ?? []) if (p.x != null) m.set(p.id, { x: p.x, y: p.y, jailed: p.jailed });
+      for (const p of base?.players ?? []) if (p.x != null) m.set(p.id, { x: p.x, y: p.y, jailed: p.jailed, boost: p.boost });
       return m;
     }
 
@@ -415,7 +450,7 @@ window.CtfField = (() => {
       const me = base?.players?.find((p) => p.id === base.meId);
       if (me && base?.draft && base.draft.length > 1) paths.push({ id: me.id, pts: base.draft, style: { width: 6 } });
       if (me && base?.draftArm) arms.push({ id: me.id, from: [me.x, me.y], to: base.draftArm });
-      scene(staticPositions(), base?.flags ?? {}, { paths, arms, sketches: base?.sketches });
+      scene(staticPositions(), base?.flags ?? {}, { paths, arms, sketches: base?.sketches, boosts: base?.boosts, boosting: base?.boosting });
     }
 
     // ---------- playback ----------
@@ -432,11 +467,13 @@ window.CtfField = (() => {
       const elapsed = now - start;
       const i = frameAt(replay, elapsed);
       const fr = replay.frames[i];
-      const positions = new Map(replay.ids.map((id, k) => [id, { x: fr.p[k][0], y: fr.p[k][1], jailed: fr.p[k][2] === 1 }]));
+      const positions = new Map(replay.ids.map((id, k) => [id, { x: fr.p[k][0], y: fr.p[k][1], jailed: fr.p[k][2] === 1, boost: fr.p[k][3] === 1 }]));
       const revealing = elapsed < replay.reveal;
       const players = base?.players ?? [];
       const nameOf = (id) => players.find((p) => p.id === id)?.name ?? '';
       scene(positions, fr.f, {
+        boosts: fr.b,
+        boosting: replay.boosting,
         paths: replay.paths.map((p) => ({ ...p, style: { alpha: revealing ? 0.9 : 0.35, width: 4 } })),
         // Arms travel with their player (from/to are as planned, at the start of the turn).
         arms: (replay.arms ?? []).filter((a) => positions.get(a.id) && !positions.get(a.id).jailed).map((a) => {
@@ -453,6 +490,7 @@ window.CtfField = (() => {
             else if (e.type === 'rescue') drawPopup(`FREED ${e.freed.length}!`, pos.x, pos.y, age, '#3ddc97');
             else if (e.type === 'grab') drawPopup(`${nameOf(e.who)} HAS THE FLAG!`, pos.x, pos.y, age, '#ffb627');
             else if (e.type === 'drop') drawPopup('FLAG DROPPED', pos.x, pos.y - 26, age, '#fff8ec');
+            else if (e.type === 'boost') drawPopup('GOT A SPEED BOOST!', pos.x, pos.y, age, '#ffe14d');
             else if (e.type === 'win') drawPopup('CAPTURED!', pos.x, pos.y, age, '#ffb627');
             else if (e.type === 'wipeout') drawPopup('WHOLE TEAM JAILED!', F.W / 2, F.H / 2, age, COLORS[e.team]);
           }

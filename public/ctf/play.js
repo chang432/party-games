@@ -143,7 +143,7 @@
       draftSent = Date.now();
       const path = planner.draft;
       const arm = planner.arm;
-      socket.emit('player:draft', path || arm ? { path, arm } : { clear: true });
+      socket.emit('player:draft', path || arm ? { path, arm, boost: planner.boost } : { clear: true });
     };
     const wait = 120 - (Date.now() - draftSent);
     if (wait <= 0) go(); else draftTimer = setTimeout(go, wait);
@@ -266,6 +266,8 @@
     field.set({
       players: s.players,
       flags: s.flags,
+      boosts: s.boosts,
+      boosting: s.phase === 'planning' && !s.me.locked && planner.boost ? [s.me.id] : [],
       meId: s.me.id,
       // Teammates: dashed and faint while they're still drawing, solid once locked in.
       paths: (s.teamPaths || []).filter((p) => p.pts.length > 1 && (s.me.locked || p.id !== s.me.id))

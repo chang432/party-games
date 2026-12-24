@@ -41,8 +41,10 @@ class Room extends BaseRoom {
   resetGame() {
     this.turn = 0;
     this.score = { L: 0, R: 0 }; // captures
-    this.pos = new Map(); // id → { x, y, jailed }
+    this.pos = new Map(); // id → { x, y, jailed, boost }: boost = holding a speed boost
     this.flags = { L: { carrier: null }, R: { carrier: null } };
+    this.boosts = { L: true, R: true }; // speed boosts still lying on each half
+    this.boosting = new Set(); // who is using their boost this turn (kept from the other team until it plays)
     this.paths = new Map(); // locked-in paths this turn
     this.arms = new Map(); // id → arm end point (planned from the start of the turn); moves with the player
     this.drafts = new Map(); // id → { pts, arm }: a plan still being drawn (teammates see it live)
@@ -97,13 +99,14 @@ class Room extends BaseRoom {
     return true;
   }
 
-  /** Start of a round: everyone out of jail and on their starting spot, both flags home. */
+  /** Start of a round: everyone out of jail and on their starting spot, both flags home, speed boosts back. */
   resetField() {
+    this.boosts = { L: true, R: true };
     this.flags = { L: { carrier: null }, R: { carrier: null } };
     for (const team of F.TEAMS) {
       const ids = this.list.filter((p) => p.team === team).map((p) => p.id);
       const spots = F.spawnSpots(team, ids.length);
-      ids.forEach((id, i) => { this.pos.set(id, { ...spots[i], jailed: false }); this.statsFor(id); });
+      ids.forEach((id, i) => { this.pos.set(id, { ...spots[i], jailed: false, boost: false }); this.statsFor(id); });
     }
   }
 
@@ -121,6 +124,7 @@ class Room extends BaseRoom {
     this.turn += 1;
     this.paths = new Map();
     this.arms = new Map();
+    this.boosting = new Set();
     this.drafts = new Map();
     this.drawings = { L: [], R: [] }; // every turn starts with a clean whiteboard
     this.replay = null;
@@ -141,15 +145,18 @@ class Room extends BaseRoom {
     const at = this.pos.get(player.id);
     let path;
     this.arms.delete(player.id);
+    this.boosting.delete(player.id);
+    const boosting = Boolean(payload?.boost && at.boost && !payload.stay);
     if (payload?.stay) {
       path = [{ x: at.x, y: at.y }];
     } else {
-      path = F.sanitizePath(payload?.path, at, player.team);
+      path = F.sanitizePath(payload?.path, at, player.team, F.maxPath(boosting));
       if (!path) return { ok: false, error: 'Start your path on your circle.' };
       if (path.length < 2) return { ok: false, error: 'Draw a longer path.' };
     }
     const arm = payload?.arm != null ? F.sanitizeArm(payload.arm, at) : null;
     if (arm) this.arms.set(player.id, arm);
+    if (boosting) this.boosting.add(player.id);
     this.paths.set(player.id, path);
     this.drafts.delete(player.id);
     if (!this.checkAllReady()) this.broadcast();
@@ -163,7 +170,7 @@ class Room extends BaseRoom {
   setDraft(player, payload) {
     if (this.phase !== 'planning' || !this.canMove(player) || this.paths.has(player.id)) return false;
     const at = this.pos.get(player.id);
-    const path = payload && !payload.clear && payload.path ? F.sanitizePath(payload.path, at, player.team) : null;
+    const path = payload && !payload.clear && payload.path ? F.sanitizePath(payload.path, at, player.team, F.maxPath(payload.boost && at.boost)) : null;
     const arm = payload && !payload.clear && payload.arm != null ? F.sanitizeArm(payload.arm, at) : null;
     if ((path && path.length > 1) || arm) {
       this.drafts.set(player.id, { pts: path && path.length > 1 ? path : [{ x: at.x, y: at.y }], arm });
@@ -240,6 +247,7 @@ class Room extends BaseRoom {
   unsetPath(player) {
     if (this.phase !== 'planning' || !this.paths.has(player.id)) return false;
     this.paths.delete(player.id);
+    this.boosting.delete(player.id);
     this.arms.delete(player.id);
     this.broadcast();
     return true;
@@ -264,11 +272,12 @@ class Room extends BaseRoom {
     if (this.connected.length === 0) return; // nobody's here: wait on this turn
     const players = this.list.filter((p) => this.pos.has(p.id)).map((p) => {
       const at = this.pos.get(p.id);
-      return { id: p.id, team: p.team, x: at.x, y: at.y, jailed: at.jailed, path: this.paths.get(p.id) || null, arm: this.arms.get(p.id) || null };
+      return { id: p.id, team: p.team, x: at.x, y: at.y, jailed: at.jailed, boost: at.boost && !this.boosting.has(p.id), boosting: this.boosting.has(p.id), path: this.paths.get(p.id) || null, arm: this.arms.get(p.id) || null };
     });
-    const result = F.simulate(players, this.flags);
-    for (const p of result.players) this.pos.set(p.id, { x: p.x, y: p.y, jailed: p.jailed });
+    const result = F.simulate(players, this.flags, this.boosts);
+    for (const p of result.players) this.pos.set(p.id, { x: p.x, y: p.y, jailed: p.jailed, boost: p.boost });
     this.flags = result.flags;
+    this.boosts = result.boosts;
     for (const e of result.events) {
       if (e.type === 'tag') { this.statsFor(e.by).tags += 1; this.statsFor(e.who).jailed += 1; }
       if (e.type === 'rescue') this.statsFor(e.by).rescues += 1;
@@ -284,6 +293,7 @@ class Room extends BaseRoom {
       events: result.events,
       paths: players.filter((p) => p.path && p.path.length > 1).map((p) => ({ id: p.id, pts: p.path.map((q) => [q.x, q.y]) })),
       arms: players.filter((p) => p.arm && !p.jailed).map((p) => ({ id: p.id, from: [p.x, p.y], to: [p.arm.x, p.arm.y] })),
+      boosting: [...this.boosting],
       reveal: REVEAL_MS
     };
     this.phase = 'playing';
@@ -346,11 +356,13 @@ class Room extends BaseRoom {
           x: at ? Math.round(at.x) : null,
           y: at ? Math.round(at.y) : null,
           jailed: Boolean(at?.jailed),
+          boost: Boolean(at?.boost),
           locked: this.phase === 'planning' && this.paths.has(p.id),
           stats: this.stats.get(p.id) ?? null
         };
       }),
       flags: { L: this.flags.L.carrier, R: this.flags.R.carrier },
+      boosts: this.boosts,
       replay: this.phase === 'playing' ? this.replay : null,
       winner: this.winner,
       winEvent: this.phase === 'end' ? this.events.find((e) => e.type === 'win' || e.type === 'wipeout') ?? null : null

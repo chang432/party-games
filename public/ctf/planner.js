@@ -54,7 +54,7 @@ window.CtfPlanner = (() => {
   }
 
   /**
-   * getMe() → the circle being planned for ({ x, y }), or null when drawing isn't allowed.
+   * getMe() → the circle being planned for ({ x, y, team, boost }), or null when drawing isn't allowed.
    * onChange() is called whenever the draft path or arm changes; onWarn(text) for mistakes.
    */
   function createPlanner(field, { getMe, onChange, onWarn, onSketch }) {
@@ -64,6 +64,15 @@ window.CtfPlanner = (() => {
     let raw = [];
     let arm = null; // [x, y]
     let drawing = false;
+    let boost = false; // using my speed boost this turn
+
+    const boosted = () => boost && Boolean(getMe()?.boost);
+    /** Turn what was drawn into a path, as long as this turn's limit allows. */
+    function redraft(me) {
+      const pts = F.sanitizePath(raw, me, me.team, F.maxPath(boosted()));
+      draft = pts ? pts.map((p) => [p.x, p.y]) : null;
+      return pts;
+    }
 
     function pointer(e) {
       if (sketching) {
@@ -98,8 +107,7 @@ window.CtfPlanner = (() => {
         }
       } else {
         if (e.type !== 'pointerup' && e.type !== 'pointercancel') raw.push([at.x, at.y]);
-        const pts = F.sanitizePath(raw, me, me.team);
-        draft = pts ? pts.map((p) => [p.x, p.y]) : null;
+        const pts = redraft(me);
         warn = pts?.blocked ? 'Only the other team can go into your safe zone.' : null;
       }
       onChange?.();
@@ -117,14 +125,22 @@ window.CtfPlanner = (() => {
       get sketching() { return sketching; },
       setSketching(on) { if (on !== sketching) { sketching = on; drawing = false; } },
       setMode(m) { if (m !== mode) { mode = m; drawing = false; onChange?.(); } },
-      reset() { reset(); mode = 'move'; },
+      reset() { reset(); mode = 'move'; boost = false; },
+      get canBoost() { return Boolean(getMe()?.boost); },
+      get boost() { return boosted(); },
+      setBoost(on) {
+        boost = on;
+        const me = getMe();
+        if (me && raw.length) redraft(me); // the same drawing, cut at the new limit
+        onChange?.();
+      },
       clear() { reset(); },
       clearArm() { arm = null; },
       get draft() { return draft; },
       get arm() { return arm; },
-      pct() { return draft ? Math.round((F.pathLength(draft.map(([x, y]) => ({ x, y }))) / F.MAX_PATH) * 100) : 0; },
+      pct() { return draft ? Math.round((F.pathLength(draft.map(([x, y]) => ({ x, y }))) / F.maxPath(boosted())) * 100) : 0; },
       ready() { return hasPath() || Boolean(arm); },
-      payload() { return hasPath() ? { path: draft, arm } : { stay: true, arm }; }
+      payload() { return hasPath() ? { path: draft, arm, boost: boosted() } : { stay: true, arm }; }
     };
   }
 
@@ -137,7 +153,11 @@ window.CtfPlanner = (() => {
       onclick: () => { planner.setMode(m); refresh(); }
     });
     return h('div', { id: 'ctf-controls', class: 'ctf-controls' },
-      h('div', { class: 'ctf-modes' }, modeBtn('move', '🏃 Move'), modeBtn('reach', planner.arm ? '🙌 Arms out ✓' : '🙌 Arms out')),
+      h('div', { class: 'ctf-modes' }, modeBtn('move', '🏃 Move'), modeBtn('reach', planner.arm ? '🙌 Arms out ✓' : '🙌 Arms out'),
+        planner.canBoost && h('button', {
+          class: `ctf-mode ctf-boost${planner.boost ? ' on' : ''}`, type: 'button', 'aria-pressed': String(planner.boost),
+          text: planner.boost ? '⚡ Boost on' : '⚡ Boost', onclick: () => { planner.setBoost(!planner.boost); refresh(); }
+        })),
       reach
         ? h('div', { class: 'ctf-meter' }, h('div', { class: 'ctf-meter-fill', style: { width: planner.arm ? '100%' : '0%', '--c': color } }),
           h('span', { text: planner.arm ? 'Arms out! Tags anyone who touches them' : 'Drag to aim your arms' }))
@@ -145,7 +165,7 @@ window.CtfPlanner = (() => {
           h('span', { text: planner.draft ? `${pct}% of your move${planner.arm ? ' · arms out' : ''}` : 'Draw a path from your circle' })),
       h('div', { id: 'ctf-hint', class: 'ctf-hint', text: reach
         ? (planner.draft ? 'Your arms point this way the whole move. They only tag on your own half.' : 'Aim your arms. Draw a path too, or lock in to stay put. Arms only tag on your own half.')
-        : hint }),
+        : planner.boost ? 'Boost on: 1.5× as fast and as far. Used up when this turn plays.' : planner.canBoost ? 'You have a speed boost! Tap ⚡ to use it this turn, or save it.' : hint }),
       h('div', { class: 'ctf-btns' },
         h('button', {
           class: 'btn ghost', text: reach && planner.arm ? 'Arms in' : 'Clear', disabled: !planner.ready(),

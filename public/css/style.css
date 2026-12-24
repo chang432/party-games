@@ -655,9 +655,18 @@ button, input, textarea { font: inherit; }
 .ctf-controls { display: flex; flex-direction: column; gap: 0.6rem; }
 .ctf-hint { text-align: center; font-weight: 800; color: var(--muted); min-height: 1.3em; }
 .ctf-hint.warn { color: var(--accent); }
-.ctf-modes { display: flex; gap: 0.5rem; }
-.ctf-mode { flex: 1; font: inherit; font-weight: 900; font-size: 0.95rem; padding: 0.5em 0.4em; border-radius: 999px; border: 2px solid transparent; background: rgba(255,255,255,0.1); color: var(--ink); cursor: pointer; }
-.ctf-mode.on { background: var(--card); color: var(--card-ink); }
+.ctf-solo-restart { padding: 0.35em 0.8em; font-size: 0.85rem; }
+.ctf-scroller { width: 100%; display: flex; flex-direction: column; gap: 0.45rem; }
+.ctf-scroll { width: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; border-radius: 14px; }
+.ctf-scroll::-webkit-scrollbar { display: none; }
+.ctf-scroll .ctf-canvas { margin: 0 auto; box-shadow: none; }
+.ctf-bar { position: relative; height: 1.4rem; border-radius: 999px; background: rgba(255,255,255,0.12); touch-action: none; cursor: pointer; }
+.ctf-bar.off { visibility: hidden; height: 0; }
+.ctf-bar-thumb { position: absolute; top: 0.2rem; bottom: 0.2rem; border-radius: 999px; background: var(--ink); opacity: 0.8; }
+.ctf-scroller.whole { flex: 1; justify-content: center; }
+.ctf-modes { display: flex; gap: 0.4rem; }
+.ctf-mode { flex: 1; padding: 0.55em 0.4em; border-radius: 12px; border: 2px solid transparent; font: inherit; font-weight: 900; background: rgba(255,255,255,0.1); color: var(--ink); }
+.ctf-mode.on { background: var(--accent); color: var(--card-ink); }
 .ctf-boost { border-color: #ffe14d; }
 .ctf-boost.on { background: #ffe14d; }
 .ctf-meter { position: relative; height: 1.9rem; border-radius: 999px; background: rgba(255,255,255,0.1); overflow: hidden; }
@@ -803,7 +812,6 @@ button, input, textarea { font: inherit; }
 .bf-steps { text-align: center; }
 .bf-steps b { margin-right: 0.4em; font-size: 1.5rem; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
 .bf-lock { padding: 0.7em; }
-.ctf-scroller.whole { flex: 1; justify-content: center; }
 .bf-steps small { font-size: 0.8rem; font-weight: 800; color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase; }
 
 /* ---------- Fishing ---------- */

@@ -143,7 +143,7 @@
       draftSent = Date.now();
       const path = planner.draft;
       const arm = planner.arm;
-      socket.emit('player:draft', path || arm ? { path, arm, boost: planner.boost } : { clear: true });
+      socket.emit('player:draft', path || arm ? { path, arm } : { clear: true });
     };
     const wait = 120 - (Date.now() - draftSent);
     if (wait <= 0) go(); else draftTimer = setTimeout(go, wait);

@@ -339,7 +339,7 @@ test('room: jailed players can’t draw; a whole team in jail ends the game at o
   room.destroy();
 });
 
-test('speed boost: one on each half; pick it up, then use it for one faster, longer turn', () => {
+test('speed boost: one on each half; pick it up, then use it for one faster turn', () => {
   for (const t of F.TEAMS) assert.equal(F.sideOf(F.BOOST_SPOT[t].x), t);
   const { room, players } = setup();
   const [ann, bob] = players;
@@ -362,7 +362,7 @@ test('speed boost: one on each half; pick it up, then use it for one faster, lon
 
   // Not using it keeps it, and so does changing your mind.
   assert.ok(go({ boost: true }).ok);
-  assert.ok(Math.abs(F.pathLength(room.paths.get(ann.id)) - F.MAX_PATH * F.BOOST) < 1);
+  assert.ok(Math.abs(F.pathLength(room.paths.get(ann.id)) - F.MAX_PATH) < 1, 'no further than anyone else');
   assert.ok(!JSON.stringify(room.playerView(bob)).includes('boosting'), 'secret until the turn plays');
   room.unsetPath(ann);
   room.setPath(ann, { stay: true, boost: true });
@@ -376,7 +376,7 @@ test('speed boost: one on each half; pick it up, then use it for one faster, lon
   assert.deepEqual(room.replay.boosting, [ann.id]);
   const k = room.replay.ids.indexOf(ann.id);
   assert.ok(Math.abs(from.y - room.replay.frames[10].p[k][1] - (10 * F.SPEED * F.BOOST) / F.FPS) <= 1, 'faster');
-  assert.equal(room.replay.frames.length - 1, Math.ceil(F.MAX_PATH / (F.SPEED / F.FPS)), 'further, in the same time');
+  assert.equal(room.replay.frames.length - 1, Math.ceil(F.MAX_PATH / ((F.SPEED * F.BOOST) / F.FPS)), 'the same distance, sooner');
   assert.equal(room.pos.get(ann.id).boost, false, 'used up');
   room.resetField();
   assert.deepEqual(room.boosts, { L: true, R: true }, 'back for a new round');

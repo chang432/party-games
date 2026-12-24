@@ -15,7 +15,7 @@
   const R = 16; // player radius
   const FLAG_R = 14; // how close you must get to grab a flag
   const JAIL = 96; // jail square side
-  const MAX_PATH = 390; // how far everyone can move in one turn (same for all)
+  const MAX_PATH = 292.5; // how far everyone can move in one turn (same for all)
   const SPEED = 90; // units per second while a turn plays
   const FPS = 30;
   const MIN_STEP = 5; // path points closer than this are merged
@@ -25,8 +25,7 @@
 
   const WIN_POINTS = 3; // a capture is a point; first team to this many wins
 
-  const BOOST = 1.5; // a speed boost: this many times as fast, and as far, for one turn
-  const maxPath = (boosted) => MAX_PATH * (boosted ? BOOST : 1);
+  const BOOST = 1.5; // a speed boost: this many times as fast for one turn (the same distance)
 
   const TEAMS = ['L', 'R'];
   const other = (t) => (t === 'L' ? 'R' : 'L');
@@ -112,11 +111,11 @@
 
   /**
    * Clean up a drawn path: it starts at `from`, stays on the field, drops tiny steps and is cut
-   * off once it reaches `max` (see maxPath). With `team`, it also stops at the edge of that team's own
+   * off once it reaches MAX_PATH. With `team`, it also stops at the edge of that team's own
    * safe zone (the returned array then has blocked = true). Returns [{x, y}, …] (first
    * point = from), or null if the drawing doesn't start near the player.
    */
-  function sanitizePath(raw, from, team, max = MAX_PATH) {
+  function sanitizePath(raw, from, team) {
     const own = team ? SAFE[team] : null;
     let blocked = false;
     if (!Array.isArray(raw)) return null;
@@ -150,10 +149,10 @@
           }
         }
       }
-      if (len + d >= max) {
-        const t = (max - len) / d;
+      if (len + d >= MAX_PATH) {
+        const t = (MAX_PATH - len) / d;
         pts.push({ x: last.x + (q.x - last.x) * t, y: last.y + (q.y - last.y) * t });
-        len = max;
+        len = MAX_PATH;
         break;
       }
       if (d > 0.5) {
@@ -372,7 +371,7 @@
   }
 
   return {
-    W, H, MID, R, FLAG_R, JAIL, MAX_PATH, SPEED, FPS, WIN_POINTS, BOOST, BOOST_R, BOOST_SPOT, maxPath, START_SLOP, MIN_STEP, ARM_LEN,
+    W, H, MID, R, FLAG_R, JAIL, MAX_PATH, SPEED, FPS, WIN_POINTS, BOOST, BOOST_R, BOOST_SPOT, START_SLOP, MIN_STEP, ARM_LEN,
     TEAMS, FLAG_HOME, JAILS, SAFE, isSafe, inRect, other, sideOf, spawnSpots, jailSpot, pathLength, sanitizePath, sanitizeArm, segDist, pointAt, simulate,
     circleTouchesRect
   };

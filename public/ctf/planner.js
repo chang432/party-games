@@ -67,12 +67,6 @@ window.CtfPlanner = (() => {
     let boost = false; // using my speed boost this turn
 
     const boosted = () => boost && Boolean(getMe()?.boost);
-    /** Turn what was drawn into a path, as long as this turn's limit allows. */
-    function redraft(me) {
-      const pts = F.sanitizePath(raw, me, me.team, F.maxPath(boosted()));
-      draft = pts ? pts.map((p) => [p.x, p.y]) : null;
-      return pts;
-    }
 
     function pointer(e) {
       if (sketching) {
@@ -107,7 +101,8 @@ window.CtfPlanner = (() => {
         }
       } else {
         if (e.type !== 'pointerup' && e.type !== 'pointercancel') raw.push([at.x, at.y]);
-        const pts = redraft(me);
+        const pts = F.sanitizePath(raw, me, me.team);
+        draft = pts ? pts.map((p) => [p.x, p.y]) : null;
         warn = pts?.blocked ? 'Only the other team can go into your safe zone.' : null;
       }
       onChange?.();
@@ -128,17 +123,12 @@ window.CtfPlanner = (() => {
       reset() { reset(); mode = 'move'; boost = false; },
       get canBoost() { return Boolean(getMe()?.boost); },
       get boost() { return boosted(); },
-      setBoost(on) {
-        boost = on;
-        const me = getMe();
-        if (me && raw.length) redraft(me); // the same drawing, cut at the new limit
-        onChange?.();
-      },
+      setBoost(on) { boost = on; onChange?.(); },
       clear() { reset(); },
       clearArm() { arm = null; },
       get draft() { return draft; },
       get arm() { return arm; },
-      pct() { return draft ? Math.round((F.pathLength(draft.map(([x, y]) => ({ x, y }))) / F.maxPath(boosted())) * 100) : 0; },
+      pct() { return draft ? Math.round((F.pathLength(draft.map(([x, y]) => ({ x, y }))) / F.MAX_PATH) * 100) : 0; },
       ready() { return hasPath() || Boolean(arm); },
       payload() { return hasPath() ? { path: draft, arm, boost: boosted() } : { stay: true, arm }; }
     };
@@ -165,7 +155,7 @@ window.CtfPlanner = (() => {
           h('span', { text: planner.draft ? `${pct}% of your move${planner.arm ? ' · arms out' : ''}` : 'Draw a path from your circle' })),
       h('div', { id: 'ctf-hint', class: 'ctf-hint', text: reach
         ? (planner.draft ? 'Your arms point this way the whole move. They only tag on your own half.' : 'Aim your arms. Draw a path too, or lock in to stay put. Arms only tag on your own half.')
-        : planner.boost ? 'Boost on: 1.5× as fast and as far. Used up when this turn plays.' : planner.canBoost ? 'You have a speed boost! Tap ⚡ to use it this turn, or save it.' : hint }),
+        : planner.boost ? 'Boost on: 1.5× as fast this turn. Used up when this turn plays.' : planner.canBoost ? 'You have a speed boost! Tap ⚡ to use it this turn, or save it.' : hint }),
       h('div', { class: 'ctf-btns' },
         h('button', {
           class: 'btn ghost', text: reach && planner.arm ? 'Arms in' : 'Clear', disabled: !planner.ready(),

@@ -150,7 +150,7 @@ class Room extends BaseRoom {
     if (payload?.stay) {
       path = [{ x: at.x, y: at.y }];
     } else {
-      path = F.sanitizePath(payload?.path, at, player.team, F.maxPath(boosting));
+      path = F.sanitizePath(payload?.path, at, player.team);
       if (!path) return { ok: false, error: 'Start your path on your circle.' };
       if (path.length < 2) return { ok: false, error: 'Draw a longer path.' };
     }
@@ -170,7 +170,7 @@ class Room extends BaseRoom {
   setDraft(player, payload) {
     if (this.phase !== 'planning' || !this.canMove(player) || this.paths.has(player.id)) return false;
     const at = this.pos.get(player.id);
-    const path = payload && !payload.clear && payload.path ? F.sanitizePath(payload.path, at, player.team, F.maxPath(payload.boost && at.boost)) : null;
+    const path = payload && !payload.clear && payload.path ? F.sanitizePath(payload.path, at, player.team) : null;
     const arm = payload && !payload.clear && payload.arm != null ? F.sanitizeArm(payload.arm, at) : null;
     if ((path && path.length > 1) || arm) {
       this.drafts.set(player.id, { pts: path && path.length > 1 ? path : [{ x: at.x, y: at.y }], arm });

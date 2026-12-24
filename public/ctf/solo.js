@@ -63,7 +63,7 @@
     const arm = payload.arm ? F.sanitizeArm(payload.arm, p) : null;
     let move = { path: null, arm };
     if (!payload.stay) {
-      const path = F.sanitizePath(payload.path, p, p.team, F.maxPath(payload.boost && p.boost));
+      const path = F.sanitizePath(payload.path, p, p.team);
       if (!path || path.length < 2) return hint('Draw a longer path.', true);
       move = { path, arm, boosting: Boolean(payload.boost && p.boost) };
     }
